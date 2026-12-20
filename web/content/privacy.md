@@ -1,6 +1,7 @@
 # Information We Collect
 
-When you use our Discord bot, we do not collect or store any information about you.
+When you use our Discord bot, we collect and store information needed to provide our service,
+including your user ID and preferences. We do not store your ticket messages.
 
 When you visit our website, we automatically collect certain information about your device,
 including information about your web browser, IP address, time zone, and some of the cookies that
@@ -29,6 +30,8 @@ We may share your information to comply with applicable laws and regulations, to
 subpoena, search warrant or other lawful request for information we receive, or to otherwise protect
 our rights.
 
+We share ticket messages with Groq, an AI provider, when a server uses our bot's AI features.
+
 # Your Rights
 
 If you are a European resident, you have the right to access information we hold about you and to
@@ -54,4 +57,4 @@ practices or for other operational, legal or regulatory reasons.
 For more information about our privacy practices, if you have any questions, or if you would like to
 make a complaint, please contact us through sending email to hi@modmail.xyz.
 
-_Last updated: 29 October 2022_
+_Last updated: 19 December 2026_
