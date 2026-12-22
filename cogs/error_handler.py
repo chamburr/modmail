@@ -23,6 +23,21 @@ class ErrorHandler(commands.Cog):
     async def _on_command_error(
         self, ctx: Context, error: commands.CommandError, bypass: bool = False
     ) -> None:
+        try:
+            await self._handle_command_error(ctx, error, bypass)
+        finally:
+            if isinstance(ctx, Context):
+                await ctx.finish_interaction("The command could not be executed.")
+
+    def _report_hint(self) -> str:
+        if self.bot.config.SUPPORT_SERVER:
+            return "Please report this in the support server."
+
+        return "Please report this to the bot owner."
+
+    async def _handle_command_error(
+        self, ctx: Context, error: commands.CommandError, bypass: bool = False
+    ) -> None:
         if (
             hasattr(ctx.command, "on_error")
             or (ctx.command and hasattr(ctx.cog, f"_{ctx.command.cog_name}__error"))
@@ -46,11 +61,14 @@ class ErrorHandler(commands.Cog):
         elif isinstance(error, commands.MissingRequiredArgument) or isinstance(
             error, commands.BadArgument
         ):
-            embed = ErrorEmbed(
-                "Invalid Arguments",
-                "Please check the usage below or join the support server with "
-                f"`{ctx.prefix}support` if you don't know what went wrong.",
-            )
+            description = "Please check the usage below."
+            if self.bot.config.SUPPORT_SERVER:
+                description = (
+                    "Please check the usage below or join the support server with "
+                    f"`{ctx.prefix}support` if you don't know what went wrong."
+                )
+
+            embed = ErrorEmbed("Invalid Arguments", description)
             usage = "\n".join([ctx.prefix + x.strip() for x in ctx.command.usage.split("\n")])
             embed.add_field("Usage", f"```{usage}```")
             await ctx.send(embed)
@@ -63,7 +81,7 @@ class ErrorHandler(commands.Cog):
                 ErrorEmbed(
                     "Permission Denied",
                     "You do not have permission to use this command. Permissions needed: "
-                    f"{', '.join([tools.perm_format(x) for x in error.missing_perms])}.",
+                    f"{', '.join([tools.perm_format(x) for x in error.missing_permissions])}.",
                 )
             )
         elif isinstance(error, commands.BotMissingPermissions):
@@ -71,14 +89,14 @@ class ErrorHandler(commands.Cog):
                 ErrorEmbed(
                     "Bot Missing Permissions",
                     "Bot is missing permissions to perform that action. Permissions needed: "
-                    f"{', '.join([tools.perm_format(x) for x in error.missing_perms])}.",
+                    f"{', '.join([tools.perm_format(x) for x in error.missing_permissions])}.",
                 )
             )
         elif isinstance(error, discord.HTTPException):
             await ctx.send(
                 ErrorEmbed(
                     "Unknown HTTP Exception",
-                    f"Please report this in the support server.\n```{error.text}````",
+                    f"{self._report_hint()}\n```{error.text}````",
                 )
             )
         elif isinstance(error, commands.CommandInvokeError):
@@ -91,7 +109,7 @@ class ErrorHandler(commands.Cog):
                 await ctx.send(
                     ErrorEmbed(
                         "Unknown Error",
-                        "Please report this in the support server.\n"
+                        f"{self._report_hint()}\n"
                         f"```{error.original.__class__.__name__}: {error.original}```",
                     )
                 )

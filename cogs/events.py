@@ -14,7 +14,7 @@ from classes.bot import ModMail
 from classes.context import Context
 from classes.embed import Embed, ErrorEmbed
 from classes.message import Message
-from utils import tools
+from utils import checks, tools
 
 log = logging.getLogger(__name__)
 
@@ -184,11 +184,22 @@ class Events(commands.Cog):
                 permissions = await message.channel.permissions_for(await ctx.guild.me())
 
                 if permissions.send_messages is False:
+                    await ctx.finish_interaction(
+                        "Bot is missing permissions to perform that action. Permissions "
+                        "needed: Send Messages."
+                    )
                     return
 
                 if permissions.embed_links is False:
-                    await message.channel.send(
-                        "The Embed Links permission is needed for basic commands to work."
+                    missing = ["embed_links"] + [
+                        perm
+                        for perm, value in checks.required_bot_permissions(ctx.command).items()
+                        if perm != "embed_links" and getattr(permissions, perm) != value
+                    ]
+
+                    await ctx.send(
+                        "Bot is missing permissions to perform that action. Permissions "
+                        f"needed: {', '.join([tools.perm_format(x) for x in missing])}."
                     )
                     return
 
@@ -201,21 +212,8 @@ class Events(commands.Cog):
 
             await self.bot.invoke(ctx)
         finally:
-            interaction = getattr(message, "_interaction", None)
-            if interaction is not None and not interaction.get("responded"):
-                interaction["responded"] = True
-                try:
-                    await self.bot.http.request(
-                        Route(
-                            "PATCH",
-                            "/webhooks/{application_id}/{interaction_token}/messages/@original",
-                            application_id=interaction["application_id"],
-                            interaction_token=interaction["token"],
-                        ),
-                        json={"content": "The command was executed."},
-                    )
-                except discord.HTTPException:
-                    pass
+            if not ctx.command_failed:
+                await ctx.finish_interaction("The command was executed.")
 
 
 async def setup(bot: ModMail) -> None:

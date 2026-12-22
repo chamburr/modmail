@@ -256,8 +256,6 @@ class Guild(guild.Guild):
         result = []
         for invite in data:
             channel = await self.get_channel(int(invite["channel"]["id"]))
-            invite["channel"] = channel
-            invite["guild"] = self
-            result.append(Invite(state=self._state, data=invite))
+            result.append(Invite(state=self._state, data=invite, guild=self, channel=channel))
 
         return result

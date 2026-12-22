@@ -74,7 +74,7 @@ class TextChannel(channel.TextChannel):
         allows = 0
 
         for overwrite in remaining_overwrites:
-            if overwrite.is_role() and overwrite.id in [x.id for x in roles]:
+            if overwrite.is_role() and overwrite.id in member._roles:
                 denies |= overwrite.deny
                 allows |= overwrite.allow
 

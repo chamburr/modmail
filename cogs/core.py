@@ -148,7 +148,7 @@ class Core(commands.Cog):
                 description = message.content
 
             history = (
-                f"[{str(message.created_at.replace(microsecond=0))}] {author}: {description}\n"
+                f"[{message.created_at.strftime('%Y-%m-%d %H:%M:%S')}] {author}: {description}\n"
                 + history
             )
 

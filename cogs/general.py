@@ -11,7 +11,7 @@ from discord.ext import commands
 
 from classes.bot import ModMail
 from classes.context import Context
-from classes.embed import Embed
+from classes.embed import Embed, ErrorEmbed
 from utils import checks, tools
 
 log = logging.getLogger(__name__)
@@ -59,17 +59,21 @@ class General(commands.Cog):
 
         all_pages = []
 
+        support_server = self.bot.config.SUPPORT_SERVER
+
         page = Embed(
             "ModMail Help Menu",
             "ModMail is a feature-rich Discord bot designed to enable your server members to "
             "contact staff easily.\n\nPlease direct message me if you wish to contact staff. You "
-            "can also invite me to your server with the link below, or join our support server if "
-            f"you need further help.\n\nTo setup the bot, run `{ctx.prefix}setup`.",
+            "can also invite me to your server with the link below"
+            + (", or join our support server if you need further help" if support_server else "")
+            + f".\n\nTo setup the bot, run `{ctx.prefix}setup`.",
         )
         page.set_thumbnail(bot_user.display_avatar.url)
         page.set_footer("Use the reactions to flip pages.")
         page.add_field("Invite", f"{self.bot.config.BASE_URI}/invite", False)
-        page.add_field("Support Server", "https://discord.gg/wjWJwJB", False)
+        if support_server:
+            page.add_field("Support Server", support_server, False)
         all_pages.append(page)
 
         for cog_name in self.bot.cogs:
@@ -137,7 +141,8 @@ class General(commands.Cog):
             f"Visit the bot status page [here]({self.bot.config.BASE_URI}/status) for more "
             "information.",
         )
-        embed.add_field("Owner", "chamburr")
+        owners = [x for x in (self.bot.config.OWNER_USERS or "").split(",") if x]
+        embed.add_field("Owner", ", ".join(f"<@{x}>" for x in owners) or "Unknown")
         embed.add_field("Bot Version", self.bot.version)
         if days:
             embed.add_field("Uptime", f"{days}d {hours}h {minutes}m {seconds}s")
@@ -145,9 +150,11 @@ class General(commands.Cog):
             embed.add_field("Uptime", f"{hours}h {minutes}m {seconds}s")
         embed.add_field("Clusters", self.bot.cluster_count)
         if ctx.guild:
-            embed.add_field("Shards", f"{ctx.guild.shard_id + 1}/{await self.bot.shard_count()}")
+            embed.add_field(
+                "Shards", f"{ctx.guild.shard_id + 1}/{await self.bot.get_shard_count()}"
+            )
         else:
-            embed.add_field("Shards", f"0/{await self.bot.shard_count()}")
+            embed.add_field("Shards", f"0/{await self.bot.get_shard_count()}")
         embed.add_field("Servers", str(await self.bot.state.scard("guild_keys")))
         embed.add_field("CPU Usage", f"{psutil.cpu_percent(interval=None)}%")
         embed.add_field("RAM Usage", f"{psutil.virtual_memory().percent}%")
@@ -168,7 +175,11 @@ class General(commands.Cog):
         description="Get a link to my support server.", usage="support", aliases=["server"]
     )
     async def support(self, ctx: Context) -> None:
-        await ctx.send(Embed("Support Server", "https://discord.gg/wjWJwJB"))
+        if not self.bot.config.SUPPORT_SERVER:
+            await ctx.send(ErrorEmbed("This bot does not have a support server."))
+            return
+
+        await ctx.send(Embed("Support Server", self.bot.config.SUPPORT_SERVER))
 
     @commands.command(description="Get the link to ModMail's website.", usage="website")
     async def website(self, ctx: Context) -> None:

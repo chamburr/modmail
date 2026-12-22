@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import hashlib
 import logging
 import random
 import re
@@ -132,7 +133,7 @@ class ModMail(commands.AutoShardedBot):
     ) -> list[Any]:
         return await self._connection.private_channels()
 
-    async def shard_count(self) -> int:
+    async def get_shard_count(self) -> int:
         return int(await self._connection.get("gateway_shards"))
 
     async def started(self) -> datetime.datetime | None:
@@ -249,6 +250,19 @@ class ModMail(commands.AutoShardedBot):
         )
         return completion.choices[0].message.content
 
+    async def sync_slash_commands(self, force: bool = False) -> bool:
+        payload = tools.build_slash_commands(self)
+        digest = hashlib.sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest()
+
+        if not force and await self._connection.get("slash_commands_hash", False) == digest:
+            log.info("Slash commands are unchanged, skipping registration.")
+            return False
+
+        await self.http.bulk_upsert_global_commands(int(self.config.BOT_CLIENT_ID), payload)
+        await self._connection.set("slash_commands_hash", digest)
+        log.info(f"Registered {len(payload)} slash commands.")
+        return True
+
     async def close(self) -> None:
         if self._closed:
             return
@@ -352,9 +366,7 @@ class ModMail(commands.AutoShardedBot):
 
         if self.cluster == 1:
             try:
-                payload = tools.build_slash_commands(self)
-                await self.http.bulk_upsert_global_commands(int(self.config.BOT_CLIENT_ID), payload)
-                log.info(f"Registered {len(payload)} slash commands.")
+                await self.sync_slash_commands()
             except Exception:
                 log.error("Failed to register slash commands.")
                 log.error(traceback.format_exc())

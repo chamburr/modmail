@@ -206,6 +206,7 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
 
         embed = Embed("Message Sent", message.content, colour=0x00FF00, timestamp=True)
         embed.set_footer(f"{guild.name} | {guild.id}", (guild.icon.url if guild.icon else None))
+        tools.add_stickers(embed, message)
 
         files = []
         for file in message.attachments:

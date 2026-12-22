@@ -18,6 +18,8 @@ log = logging.getLogger(__name__)
 
 
 class Context(context.Context["ModMail"]):
+    bot: ModMail
+
     def __init__(self, **kwargs: Any) -> None:
         super(Context, self).__init__(**kwargs)
 
@@ -49,3 +51,22 @@ class Context(context.Context["ModMail"]):
             return message
 
         return await self.channel.send(*args, **kwargs)
+
+    async def finish_interaction(self, content: str) -> None:
+        interaction = getattr(self.message, "_interaction", None)
+        if interaction is None or interaction.get("responded"):
+            return
+
+        interaction["responded"] = True
+        try:
+            await self.bot.http.request(
+                Route(
+                    "PATCH",
+                    "/webhooks/{application_id}/{interaction_token}/messages/@original",
+                    application_id=interaction["application_id"],
+                    interaction_token=interaction["token"],
+                ),
+                json={"content": content},
+            )
+        except discord.HTTPException:
+            pass

@@ -83,6 +83,8 @@ class ModMailEvents(commands.Cog):
             (message.guild.icon.url if message.guild.icon else None),
         )
 
+        tools.add_stickers(embed, message)
+
         if anon is False:
             embed.set_author(str(message.author.name), message.author.display_avatar.url)
 

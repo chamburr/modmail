@@ -11,6 +11,7 @@ from discord.flags import MessageFlags
 from discord.http import Route, handle_message_parameters
 from discord.message import Attachment, MessageReference, flatten_handlers
 from discord.reaction import Reaction
+from discord.sticker import StickerItem
 
 from classes.embed import Embed
 from classes.member import Member
@@ -48,6 +49,7 @@ class Message(message.Message):
         self.webhook_id = utils._get_as_snowflake(data, "webhook_id")
         self.attachments = [Attachment(data=x, state=self._state) for x in data["attachments"]]
         self.embeds = [Embed.from_dict(x) for x in data["embeds"]]
+        self.stickers = [StickerItem(data=x, state=state) for x in data.get("sticker_items", [])]
         self.application = data.get("application")
         self.activity = data.get("activity")
         self.channel = channel

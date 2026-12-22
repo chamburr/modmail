@@ -135,31 +135,43 @@ class Scheduler:
     async def bot_stats_updater(self) -> None:
         while True:
             guilds = await self.bot.state.scard("guild_keys")
-            shards = await self.bot.shard_count()
+            shards = await self.bot.get_shard_count()
 
-            await self.session.post(
-                f"https://top.gg/api/bots/{self.bot.id}/stats",
-                data=orjson.dumps({"server_count": guilds, "shard_count": shards}),
-                headers={"Authorization": config.TOPGG_TOKEN, "Content-Type": "application/json"},
-            )
+            sites = [
+                (
+                    config.TOPGG_TOKEN,
+                    f"https://top.gg/api/bots/{self.bot.id}/stats",
+                    {"server_count": guilds, "shard_count": shards},
+                ),
+                (
+                    config.DBOTS_TOKEN,
+                    f"https://discord.bots.gg/api/v1/bots/{self.bot.id}/stats",
+                    {"guildCount": guilds, "shardCount": shards},
+                ),
+                (
+                    config.DBL_TOKEN,
+                    f"https://discordbotlist.com/api/v1/bots/{self.bot.id}/stats",
+                    {"guilds": guilds},
+                ),
+                (
+                    config.BOD_TOKEN,
+                    f"https://bots.ondiscord.xyz/bot-api/bots/{self.bot.id}/guilds",
+                    {"guildCount": guilds},
+                ),
+            ]
 
-            await self.session.post(
-                f"https://discord.bots.gg/api/v1/bots/{self.bot.id}/stats",
-                data=orjson.dumps({"guildCount": guilds, "shardCount": shards}),
-                headers={"Authorization": config.DBOTS_TOKEN, "Content-Type": "application/json"},
-            )
+            for token, url, payload in sites:
+                if not token:
+                    continue
 
-            await self.session.post(
-                f"https://discordbotlist.com/api/v1/bots/{self.bot.id}/stats",
-                data=orjson.dumps({"guilds": guilds}),
-                headers={"Authorization": config.DBL_TOKEN, "Content-Type": "application/json"},
-            )
-
-            await self.session.post(
-                f"https://bots.ondiscord.xyz/bot-api/bots/{self.bot.id}/guilds",
-                data=orjson.dumps({"guildCount": guilds}),
-                headers={"Authorization": config.BOD_TOKEN, "Content-Type": "application/json"},
-            )
+                try:
+                    await self.session.post(
+                        url,
+                        data=orjson.dumps(payload),
+                        headers={"Authorization": token, "Content-Type": "application/json"},
+                    )
+                except aiohttp.ClientError as e:
+                    print(f"[Cluster Manager] Failed to post stats to {url}: {e}")
 
             await asyncio.sleep(900)
 
@@ -279,10 +291,10 @@ class Main:
 
         await tools.select_guild(self.bot, message, msg)
 
-    async def handler(self, request: web.BaseRequest) -> web.Response | None:
+    async def handler(self, request: web.BaseRequest) -> web.Response:
         if request.method == "GET" and request.path == "/healthcheck":
             return web.Response(body='{"status":"Ok"}', content_type="application/json")
-        elif request.method == "GET" and request.path == "/restart":
+        elif request.method in ("GET", "POST") and request.path == "/restart":
             for instance in self.instances:
                 self.loop.create_task(instance.restart())
             return web.Response(body='{"status":"Ok"}', content_type="application/json")
@@ -290,6 +302,10 @@ class Main:
             body = await request.json()
             self.loop.create_task(self.user_select_handler(body))
             return web.Response(body='{"status":"Ok"}', content_type="application/json")
+
+        return web.Response(
+            status=404, body='{"status":"Not Found"}', content_type="application/json"
+        )
 
     def write_targets(self) -> None:
         data = []

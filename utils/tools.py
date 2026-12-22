@@ -14,7 +14,6 @@ from discord.user import User
 
 from classes.channel import DMChannel, TextChannel
 from classes.embed import Embed, ErrorEmbed
-from classes.http import HTTPClient
 from classes.message import Message
 
 if TYPE_CHECKING:
@@ -114,6 +113,8 @@ def build_slash_commands(bot: ModMail) -> list[dict[str, Any]]:
             entry["options"] = options
 
         payload.append(entry)
+
+    payload.sort(key=lambda entry: entry["name"])
 
     return payload
 
@@ -340,15 +341,19 @@ async def get_user_guilds(bot: ModMail, member: discord.abc.Snowflake) -> list[i
                 member.id,
             )
 
-    http = HTTPClient()
-    http._HTTPClient__session = bot.session
-    http._token(f"Bearer {token}", bot=False)
+    async with bot.session.get(
+        f"{Route.BASE}/users/@me/guilds",
+        params={"limit": 200},
+        headers={"Authorization": f"Bearer {token}"},
+    ) as response:
+        if response.status == 401:
+            await bot.state.delete(f"user_token:{member.id}")
+            return await get_user_guilds(bot, member)
 
-    try:
-        guilds = [guild["id"] for guild in await http.get_guilds(200)]
-    except discord.HTTPException:
-        await bot.state.delete(f"user_token:{member.id}")
-        return await get_user_guilds(bot, member)
+        if response.status != 200:
+            raise discord.HTTPException(response, await response.text())
+
+        guilds = [guild["id"] for guild in await response.json()]
 
     await bot.state.set(f"user_guilds:{member.id}", guilds)
     await bot.state.expire(f"user_guilds:{member.id}", 10)
@@ -362,9 +367,16 @@ async def get_premium_slots(bot: ModMail, user: int) -> int:
     ).split(","):
         return 1000
 
-    guild = await bot.get_guild(int(bot.config.MAIN_SERVER))
+    guild = None
+    if bot.config.MAIN_SERVER:
+        guild = await bot.get_guild(int(bot.config.MAIN_SERVER))
+
     if guild:
-        member = await guild.fetch_member(user)
+        try:
+            member = await guild.fetch_member(user)
+        except discord.NotFound:
+            member = None
+
         if member:
             if int(bot.config.PREMIUM5_ROLE) in member._roles:
                 return 5
@@ -423,6 +435,15 @@ def get_modmail_user(channel: TextChannel) -> User:
 
 def get_modmail_channel(bot: ModMail, channel: TextChannel) -> DMChannel:
     return create_fake_channel(bot, channel.topic.replace("ModMail Channel ", "").split(" ")[1])
+
+
+def add_stickers(embed: Embed, message: Message) -> None:
+    for sticker in message.stickers:
+        embed.add_field("Sticker", sticker.name, False)
+
+    images = [x for x in message.stickers if x.format is not discord.StickerFormatType.lottie]
+    if images:
+        embed.set_image(url=images[0].url)
 
 
 def perm_format(perm: str) -> str:

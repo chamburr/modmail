@@ -161,4 +161,14 @@ def bot_has_permissions(**perms: bool) -> Check[Context]:
 
         raise BotMissingPermissions(missing)
 
+    predicate.bot_permissions = perms
+
     return commands.check(predicate)
+
+
+def required_bot_permissions(command: commands.Command) -> dict[str, bool]:
+    perms: dict[str, bool] = {}
+    for check in command.checks:
+        perms.update(getattr(check, "bot_permissions", {}))
+
+    return perms
