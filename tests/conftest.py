@@ -595,6 +595,12 @@ class FakeDiscord:
                 members.discard(f"channel:{match.group(1)}".encode())
             return channel
 
+        if match and m == "PATCH":
+            channel = self.redis.get_json(f"channel:{match.group(1)}")
+            channel.update(call.body)
+            self.redis.put_json(f"channel:{match.group(1)}", channel)
+            return copy.deepcopy(channel)
+
         if re.fullmatch(r"/channels/\d+/permissions/\d+", path):
             return None
 
