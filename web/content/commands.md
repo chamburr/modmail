@@ -19,7 +19,8 @@ Re-create the category for the ModMail channels.
 
 ## accessrole
 
-Set or clear the roles that have access to ticket related commands and replying to tickets.
+Set or clear the roles that have access to ticket related commands and replying to tickets. These
+roles, along with administrators, can also view message log links.
 
 - Usage: `[roles]`
 - Alias: modrole, supportrole
@@ -66,6 +67,11 @@ Toggle advanced logging which includes messages sent and received, between disab
 summary, and enabled without AI summary.
 
 - Alias: advancedlogging, advancedlogs
+
+## publiclogs
+
+Toggle whether message log links can be viewed by anyone with the link. When disabled, only
+administrators and users with an access role can view them.
 
 ## anonymous
 

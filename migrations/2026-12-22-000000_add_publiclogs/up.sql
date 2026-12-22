@@ -1,0 +1,1 @@
+ALTER TABLE data ADD COLUMN publiclogs boolean NOT NULL DEFAULT FALSE;

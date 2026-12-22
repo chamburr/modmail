@@ -25,9 +25,9 @@ EXPECTED_COMMANDS = {
     "closingmessage", "commandonly", "confirmation", "console", "createinvite", "echo", "eval",
     "givepremium", "greetingmessage", "help", "invite", "invoke", "logging", "loggingplus", "new",
     "partners", "permissions", "ping", "pingrole", "prefix", "premium", "premiumassign",
-    "premiumremove", "premiumstatus", "reply", "restart", "send", "serverinfo", "setup",
-    "sharedservers", "snippet", "snippetadd", "snippetclear", "snippetremove", "source", "sql",
-    "stats", "support", "toggle", "transferpremium", "unbanserver", "unbanuser", "userinfo",
+    "premiumremove", "premiumstatus", "publiclogs", "reply", "restart", "send", "serverinfo",
+    "setup", "sharedservers", "snippet", "snippetadd", "snippetclear", "snippetremove", "source",
+    "sql", "stats", "support", "toggle", "transferpremium", "unbanserver", "unbanuser", "userinfo",
     "viewblacklist", "viewconfig", "viewpremium", "viewsnippet", "website", "whitelist",
     "wipepremium",
 }  # fmt: skip
@@ -79,7 +79,7 @@ async def test_slash_commands_are_registered_only_when_changed(h: Any) -> None:
 
     assert await h.bot.sync_slash_commands() is True
     assert len(h.http.find("PUT", registrations)) == 1
-    assert len(h.http.find("PUT", registrations)[0].body) == 46
+    assert len(h.http.find("PUT", registrations)[0].body) == 47
 
     assert await h.bot.sync_slash_commands() is False
     assert len(h.http.find("PUT", registrations)) == 1

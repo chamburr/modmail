@@ -261,6 +261,13 @@ async def test_toggles(h: Any) -> None:
     assert h.db.data[GUILD_ID]["anonymous"] is False
     assert h.find_embed(contains="Anonymous messaging is disabled.")
 
+    await h.guild_message("=publiclogs")
+    assert h.db.data[GUILD_ID]["publiclogs"] is True
+    assert h.find_embed(contains="Public log links are enabled.")
+    await h.guild_message("=publiclogs")
+    assert h.db.data[GUILD_ID]["publiclogs"] is False
+    assert h.find_embed(contains="Public log links are disabled.")
+
     await h.guild_message("=toggle on holiday")
     assert h.db.data[GUILD_ID]["toggle"] == "on holiday"
     assert h.find_embed(contains="Ticket creation is disabled.")
@@ -314,7 +321,15 @@ async def test_premium_configuration_is_gated(h: Any, monkeypatch: pytest.Monkey
 
 async def test_configuration_requires_administrator(h: Any) -> None:
     h.setup_guild()
-    for command in ("anonymous", "commandonly", "toggle", "viewconfig", "logging", "pingrole"):
+    for command in (
+        "anonymous",
+        "commandonly",
+        "toggle",
+        "viewconfig",
+        "logging",
+        "pingrole",
+        "publiclogs",
+    ):
         h.http.calls.clear()
         await h.guild_message(f"={command}", author=MOD_ID)
         assert h.find_embed(title="Permission Denied"), command
@@ -341,6 +356,7 @@ async def test_viewconfig(h: Any) -> None:
     assert field(embed, "Ping Roles") == f"@here @everyone <@&{PING_ROLE}>"
     assert field(embed, "Logging") == f"<#{LOG_CH}>"
     assert field(embed, "Advanced Logging") == "Enabled without AI summary"
+    assert field(embed, "Log Links") == "Restricted to access roles"
     assert field(embed, "Anonymous Messaging") == "Enabled"
     assert field(embed, "Command Only") == "Disabled"
     assert field(embed, "Ticket Creation") == "Disabled (No reason was provided.)"

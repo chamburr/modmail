@@ -81,6 +81,7 @@ DATA_COLUMNS = [
     "commandonly",
     "toggle",
     "aiprompt",
+    "publiclogs",
 ]
 
 
@@ -223,6 +224,7 @@ class FakePool:
             "commandonly": False,
             "toggle": None,
             "aiprompt": None,
+            "publiclogs": False,
         }
 
     @staticmethod
