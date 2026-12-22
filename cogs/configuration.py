@@ -620,6 +620,38 @@ class Configuration(commands.Cog):
     @checks.has_permissions(administrator=True)
     @commands.guild_only()
     @commands.command(
+        description="Send a message with a button that members can use to create a ticket, "
+        "optionally with a custom message.",
+        aliases=["ticketpanel"],
+        usage="panel [message]",
+        extras={
+            "options": {
+                "message": {
+                    "description": "The message shown above the button.",
+                    "max_length": 2000,
+                }
+            }
+        },
+    )
+    async def panel(self, ctx: Context, *, message: str | None = None) -> None:
+        await ctx.channel.send(
+            Embed(
+                "Create Ticket",
+                message
+                or "Click the button below to create a ticket and contact the staff of this "
+                "server.",
+            ),
+            components=[
+                components.row(
+                    components.button("Create Ticket", "panel:open", components.PRIMARY)
+                )
+            ],
+        )
+
+    @checks.in_database()
+    @checks.has_permissions(administrator=True)
+    @commands.guild_only()
+    @commands.command(
         description="View the configurations for the current server.", usage="viewconfig"
     )
     async def viewconfig(self, ctx: Context) -> None:

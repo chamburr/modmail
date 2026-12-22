@@ -90,6 +90,14 @@ Set or clear the additional AI prompt used by the \`aireply\` command.
 
 - Usage: `[text]`
 
+## panel
+
+Send a message with a button that members can use to create a ticket, optionally with a custom
+message.
+
+- Usage: `[message]`
+- Alias: ticketpanel
+
 ## viewconfig
 
 View the configurations for the current server.

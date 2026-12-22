@@ -643,6 +643,9 @@ class FakeDiscord:
                 raise http_error(404, "Unknown User", 10013)
             return copy.deepcopy(self.users[int(match.group(1))])
 
+        if path == "/users/@me/channels" and m == "POST":
+            return {"id": str(DM_CH), "type": 1}
+
         if path == "/users/@me/guilds" and m == "GET":
             return list(self.user_guilds)
 
@@ -1075,14 +1078,38 @@ class Harness:
         channel: int = GENERAL_CH,
         user: int = OWNER_ID,
         guild: int | None = GUILD_ID,
+        attachments: dict[str, int] | None = None,
     ) -> dict[str, Any]:
-        body = {
+        body: dict[str, Any] = {
             "custom_id": custom_id,
             "components": [
                 {"type": 1, "components": [{"type": 4, "custom_id": key, "value": value}]}
                 for key, value in fields.items()
             ],
         }
+        if attachments is not None:
+            resolved = {}
+            for filename, size in attachments.items():
+                attachment_id = str(self.http.next_id())
+                resolved[attachment_id] = {
+                    "id": attachment_id,
+                    "filename": filename,
+                    "size": size,
+                    "url": f"https://cdn.test/ephemeral-attachments/{attachment_id}/{filename}",
+                    "proxy_url": f"https://media.test/ephemeral-attachments/{attachment_id}/"
+                    f"{filename}",
+                }
+            body["components"].append(
+                {
+                    "type": 18,
+                    "component": {
+                        "type": 19,
+                        "custom_id": "attachments",
+                        "values": list(resolved),
+                    },
+                }
+            )
+            body["resolved"] = {"attachments": resolved}
         data = self._interaction_data(5, body, user, channel, guild)
         if message_id is not None:
             data["message"] = copy.deepcopy(

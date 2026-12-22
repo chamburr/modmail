@@ -47,6 +47,17 @@ class Interaction:
         return fields
 
     @property
+    def attachments(self) -> list[dict[str, Any]]:
+        resolved = self.data["data"].get("resolved", {}).get("attachments", {})
+        attachments = []
+        for row in self.data["data"].get("components", []):
+            for value in row.get("component", {}).get("values", []):
+                if value in resolved:
+                    attachments.append(resolved[value])
+
+        return attachments
+
+    @property
     def permissions(self) -> int:
         if not self.member:
             return 0
