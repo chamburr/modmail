@@ -69,7 +69,7 @@ class ErrorHandler(commands.Cog):
                 )
 
             embed = ErrorEmbed("Invalid Arguments", description)
-            usage = "\n".join([ctx.prefix + x.strip() for x in ctx.command.usage.split("\n")])
+            usage = tools.format_usage(ctx.prefix, ctx.command)
             embed.add_field("Usage", f"```{usage}```")
             await ctx.send(embed)
         elif isinstance(error, commands.NotOwner):

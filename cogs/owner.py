@@ -116,7 +116,7 @@ class Owner(commands.Cog):
         msg.channel = channel
         msg.author = member
         msg.member = member
-        msg.content = ctx.prefix + command
+        msg.content = f"<@{self.bot.id}> {command}"
 
         await self.bot.invoke(await self.bot.get_context(msg, cls=type(ctx)))
 

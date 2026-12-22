@@ -114,15 +114,25 @@ class Events(commands.Cog):
             return
 
         name = data["data"]["name"]
-        options = {x["name"]: str(x["value"]) for x in data["data"].get("options", [])}
+        options = data["data"].get("options", [])
+
+        if options and options[0]["type"] == 1:
+            name = f"{name} {options[0]['name']}"
+            options = options[0].get("options", [])
+
+        options = {x["name"]: str(x["value"]) for x in options}
+
+        command = tools.get_slash_command(self.bot, name)
+        if command is None:
+            return
+
+        name = command.name
 
         args = ""
-        command = self.bot.get_command(name)
-        if command:
-            for param in command.clean_params.values():
-                value = options.get(param.name.lower())
-                if value is not None:
-                    args += f" {value}"
+        for param in command.clean_params.values():
+            value = options.get(param.name.lower())
+            if value is not None:
+                args += f" {value}"
 
         try:
             await self.bot.http.request(
@@ -162,6 +172,27 @@ class Events(commands.Cog):
             payload["member"] = data["member"]
 
         await self.bot.state.parse_message_create(payload, None)
+
+    async def send_prefix_notice(self, ctx: Context) -> None:
+        if ctx.command.cog_name in ["Admin", "Owner"]:
+            return
+
+        key = f"prefix_notice:{ctx.guild.id if ctx.guild else ctx.author.id}"
+        if await self.bot.state.get(key, False) is not None:
+            return
+
+        try:
+            await ctx.send(
+                Embed(
+                    "Prefix commands will be removed in a future update. Please use slash "
+                    f"commands instead, such as `/{tools.slash_name(ctx.command)}`."
+                )
+            )
+        except discord.HTTPException:
+            return
+
+        await self.bot.state.set(key, 1)
+        await self.bot.state.expire(key, 86400)
 
     @commands.Cog.listener()
     async def on_message(self, message: Message) -> None:
@@ -207,10 +238,15 @@ class Events(commands.Cog):
                 await ctx.send(ErrorEmbed("You are banned from the bot."))
                 return
 
-            if ctx.prefix in [f"<@{self.bot.id}> ", f"<@!{self.bot.id}> "]:
+            if message._interaction is not None:
+                ctx.prefix = "/"
+            elif ctx.prefix in [f"<@{self.bot.id}> ", f"<@!{self.bot.id}> "]:
                 ctx.prefix = await tools.get_guild_prefix(self.bot, message.guild)
 
             await self.bot.invoke(ctx)
+
+            if message._interaction is None and not ctx.command_failed:
+                await self.send_prefix_notice(ctx)
         finally:
             if not ctx.command_failed:
                 await ctx.finish_interaction("The command was executed.")

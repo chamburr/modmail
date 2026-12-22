@@ -251,17 +251,44 @@ class ModMail(commands.AutoShardedBot):
         return completion.choices[0].message.content
 
     async def sync_slash_commands(self, force: bool = False) -> bool:
-        payload = tools.build_slash_commands(self)
-        digest = hashlib.sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest()
+        client_id = int(self.config.BOT_CLIENT_ID)
+        scopes = [("slash_commands_hash", None, tools.build_slash_commands(self))]
 
-        if not force and await self._connection.get("slash_commands_hash", False) == digest:
+        if self.config.MAIN_SERVER:
+            scopes.append(
+                (
+                    "slash_commands_hash:guild",
+                    int(self.config.MAIN_SERVER),
+                    tools.build_slash_commands(self, restricted=True),
+                )
+            )
+
+        synced = False
+
+        for key, guild_id, payload in scopes:
+            digest = hashlib.sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest()
+            if guild_id is not None:
+                digest = f"{guild_id}:{digest}"
+
+            if not force and await self._connection.get(key, False) == digest:
+                continue
+
+            if guild_id is None:
+                await self.http.bulk_upsert_global_commands(client_id, payload)
+            else:
+                await self.http.bulk_upsert_guild_commands(client_id, guild_id, payload)
+
+            await self._connection.set(key, digest)
+            log.info(
+                f"Registered {len(payload)} {'global' if guild_id is None else 'guild'} slash "
+                "commands."
+            )
+            synced = True
+
+        if not synced:
             log.info("Slash commands are unchanged, skipping registration.")
-            return False
 
-        await self.http.bulk_upsert_global_commands(int(self.config.BOT_CLIENT_ID), payload)
-        await self._connection.set("slash_commands_hash", digest)
-        log.info(f"Registered {len(payload)} slash commands.")
-        return True
+        return synced
 
     async def close(self) -> None:
         if self._closed:

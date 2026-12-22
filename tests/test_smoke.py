@@ -79,7 +79,7 @@ async def test_slash_commands_are_registered_only_when_changed(h: Any) -> None:
 
     assert await h.bot.sync_slash_commands() is True
     assert len(h.http.find("PUT", registrations)) == 1
-    assert len(h.http.find("PUT", registrations)[0].body) == 50
+    assert len(h.http.find("PUT", registrations)[0].body) == 46
 
     assert await h.bot.sync_slash_commands() is False
     assert len(h.http.find("PUT", registrations)) == 1
@@ -116,11 +116,19 @@ async def test_slash_command_payload_is_valid(h: Any) -> None:
     assert len(payload) <= 100
     assert "eval" not in names and "restart" not in names
 
+    entries = list(payload)
     for entry in payload:
+        subcommands = [x for x in entry.get("options", []) if x["type"] == 1]
+        assert not subcommands or len(subcommands) == len(entry["options"]), entry
+        entries.extend(subcommands)
+
+    for entry in entries:
         assert re.fullmatch(r"[-_a-z0-9]{1,32}", entry["name"]), entry
         assert 1 <= len(entry["description"]) <= 100, entry
         seen_optional = False
         for option in entry.get("options", []):
+            if option["type"] == 1:
+                continue
             assert re.fullmatch(r"[-_a-z0-9]{1,32}", option["name"]), entry
             assert 1 <= len(option["description"]) <= 100, entry
             assert not (option["required"] and seen_optional), entry
@@ -130,3 +138,51 @@ async def test_slash_command_payload_is_valid(h: Any) -> None:
     assert by_name["setup"]["contexts"] == [0]
     assert by_name["confirmation"]["contexts"] == [1]
     assert by_name["help"]["contexts"] == [0, 1]
+    assert by_name["premium"]["contexts"] == [0, 1]
+    assert [x["name"] for x in by_name["premium"]["options"]] == [
+        "assign", "info", "remove", "status", "view",
+    ]  # fmt: skip
+    assert by_name["premium"]["options"][0]["options"] == [
+        {"type": 3, "name": "guild", "description": "The guild.", "required": False}
+    ]
+    for name in ("premiumassign", "premiumremove", "premiumstatus", "viewpremium"):
+        assert name not in names
+
+
+async def test_restricted_slash_command_payload(h: Any) -> None:
+    from utils import tools
+
+    payload = tools.build_slash_commands(h.bot, restricted=True)
+    names = [x["name"] for x in payload]
+
+    assert names == sorted(names)
+    assert len(names) == 15
+    assert "eval" in names and "restart" in names and "setup" not in names
+
+    for entry in payload:
+        assert entry["default_member_permissions"] == "0"
+        assert "contexts" not in entry
+
+
+async def test_restricted_slash_commands_are_registered_in_main_server(
+    h: Any, monkeypatch: Any
+) -> None:
+    registrations = r"^/applications/\d+/guilds/\d+/commands$"
+
+    assert await h.bot.sync_slash_commands() is True
+    assert not h.http.find("PUT", registrations)
+
+    monkeypatch.setenv("MAIN_SERVER", "5")
+    assert await h.bot.sync_slash_commands() is True
+    calls = h.http.find("PUT", registrations)
+    assert len(calls) == 1
+    assert calls[0].path.endswith("/guilds/5/commands")
+    assert "eval" in [x["name"] for x in calls[0].body]
+    assert len(h.http.find("PUT", r"^/applications/\d+/commands$")) == 1
+
+    assert await h.bot.sync_slash_commands() is False
+    assert len(h.http.find("PUT", registrations)) == 1
+
+    monkeypatch.setenv("MAIN_SERVER", "6")
+    assert await h.bot.sync_slash_commands() is True
+    assert h.http.find("PUT", registrations)[1].path.endswith("/guilds/6/commands")

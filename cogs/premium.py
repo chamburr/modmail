@@ -21,6 +21,7 @@ class Premium(commands.Cog):
         description="Get some information about ModMail premium.",
         usage="premium",
         aliases=["donate", "patron"],
+        extras={"slash": "premium info"},
     )
     async def premium(self, ctx: Context) -> None:
         embed = Embed(
@@ -47,7 +48,11 @@ class Premium(commands.Cog):
 
     @checks.is_premium()
     @commands.guild_only()
-    @commands.command(description="Get the premium status of this server.", usage="premiumstatus")
+    @commands.command(
+        description="Get the premium status of this server.",
+        usage="premiumstatus",
+        extras={"slash": "premium status"},
+    )
     async def premiumstatus(self, ctx: Context) -> None:
         async with self.bot.pool.acquire() as conn:
             res = await conn.fetchrow(
@@ -66,6 +71,7 @@ class Premium(commands.Cog):
         description="View a list of servers you assigned premium to.",
         usage="viewpremium",
         aliases=["premiumlist"],
+        extras={"slash": "premium view"},
     )
     async def viewpremium(self, ctx: Context) -> None:
         async with self.bot.pool.acquire() as conn:
@@ -87,7 +93,9 @@ class Premium(commands.Cog):
     @checks.is_patron()
     @commands.guild_only()
     @commands.command(
-        description="Assign premium slot to a server.", usage="premiumassign [server ID]"
+        description="Assign premium slot to a server.",
+        usage="premiumassign [server ID]",
+        extras={"slash": "premium assign"},
     )
     async def premiumassign(self, ctx: Context, *, guild: GuildConverter = None) -> None:
         if guild is None:
@@ -128,7 +136,9 @@ class Premium(commands.Cog):
     @checks.is_patron()
     @commands.guild_only()
     @commands.command(
-        description="Remove premium slot from a server.", usage="premiumremove [server ID]"
+        description="Remove premium slot from a server.",
+        usage="premiumremove [server ID]",
+        extras={"slash": "premium remove"},
     )
     async def premiumremove(self, ctx: Context, *, guild: int = None) -> None:
         if guild is None:

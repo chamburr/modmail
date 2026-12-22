@@ -248,33 +248,39 @@ Get some information about this server.
 
 # Premium
 
-## premium
+## premium info
 
 Get some information about ModMail premium.
 
+- Prefix command: premium
 - Alias: donate, patron
 
-## premiumstatus
+## premium status
 
 Get the premium status of this server.
 
-## viewpremium
+- Prefix command: premiumstatus
+
+## premium view
 
 Get a list of servers you assigned premium to.
 
+- Prefix command: viewpremium
 - Alias: premiumlist
 
-## premiumassign
+## premium assign
 
 Assign premium slot to a server.
 
 - Usage: `[server ID]`
+- Prefix command: premiumassign
 
-## premiumremove
+## premium remove
 
 Remove premium slot from a server.
 
 - Usage: `[server ID]`
+- Prefix command: premiumremove
 
 # Snippet
 

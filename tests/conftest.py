@@ -636,7 +636,7 @@ class FakeDiscord:
                 "uses": 0,
             }
 
-        if re.fullmatch(r"/applications/\d+/commands", path):
+        if re.fullmatch(r"/applications/\d+(/guilds/\d+)?/commands", path):
             return call.body
 
         raise AssertionError(f"FakeDiscord does not understand {m} {path}")
@@ -950,7 +950,14 @@ class Harness:
         user: int = OWNER_ID,
         channel: int = GENERAL_CH,
         guild: int | None = GUILD_ID,
+        subcommand: str | None = None,
     ) -> dict[str, Any]:
+        values = [
+            {"name": key, "type": 3, "value": value} for key, value in (options or {}).items()
+        ]
+        if subcommand is not None:
+            values = [{"name": subcommand, "type": 1, "options": values}]
+
         data: dict[str, Any] = {
             "id": str(self.http.next_id()),
             "application_id": str(BOT_ID),
@@ -961,10 +968,7 @@ class Harness:
                 "id": str(self.http.next_id()),
                 "name": name,
                 "type": 1,
-                "options": [
-                    {"name": key, "type": 3, "value": value}
-                    for key, value in (options or {}).items()
-                ],
+                "options": values,
             },
         }
         if guild is not None:
@@ -1117,6 +1121,8 @@ async def h(request: pytest.FixtureRequest) -> Any:
     await redis.set("gateway_shards", 1)
     await redis.set("gateway_started", "2024-01-01T00:00:00.000000")
     redis.put_json("gateway_statuses", [{"shard": 0, "status": "Connected", "latency": 42}])
+    for identifier in [GUILD_ID, OTHER_GUILD_ID, *USERS]:
+        redis.put_json(f"prefix_notice:{identifier}", 1)
 
     bot = await build_bot(redis, db, http)
     harness = Harness(bot, redis, db, http)

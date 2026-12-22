@@ -29,7 +29,9 @@ class General(commands.Cog):
     )
     async def help(self, ctx: Context, *, command: str | None = None) -> None:
         if command:
-            command = self.bot.get_command(command.lower())
+            command = tools.get_slash_command(self.bot, command.lower()) or self.bot.get_command(
+                command.lower()
+            )
             if not command:
                 await ctx.send(
                     Embed(
@@ -40,7 +42,7 @@ class General(commands.Cog):
                 return
 
             embed = Embed(command.name, command.description)
-            usage = "\n".join([ctx.prefix + x.strip() for x in command.usage.split("\n")])
+            usage = tools.format_usage(ctx.prefix, command)
             embed.add_field("Usage", f"```{usage}```", False)
 
             if len(command.aliases) > 1:
@@ -67,7 +69,8 @@ class General(commands.Cog):
             "contact staff easily.\n\nPlease direct message me if you wish to contact staff. You "
             "can also invite me to your server with the link below"
             + (", or join our support server if you need further help" if support_server else "")
-            + f".\n\nTo setup the bot, run `{ctx.prefix}setup`.",
+            + f".\n\nTo setup the bot, run `{ctx.prefix}setup`. All commands are also available "
+            "as slash commands, type `/` to see them.",
         )
         page.set_thumbnail(bot_user.display_avatar.url)
         page.set_footer("Use the reactions to flip pages.")

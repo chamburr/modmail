@@ -13,8 +13,10 @@ from conftest import (
     MOD_ID,
     MOD_ROLE,
     OWNER_ID,
+    TICKET_CH,
     USER_ID,
     field,
+    http_error,
 )
 
 
@@ -286,3 +288,82 @@ async def test_permissions(h: Any) -> None:
     assert field(embed, "User") == "alice"
     assert "Send Messages" in field(embed, "Allowed").split("\n")
     assert "Administrator" in field(embed, "Denied").split("\n")
+
+
+def notices(h: Any) -> list[dict[str, Any]]:
+    return [
+        x
+        for x in h.http.embeds()
+        if (x.get("description") or "").startswith("Prefix commands will be removed")
+    ]
+
+
+async def test_prefix_notice_is_sent_once(h: Any) -> None:
+    h.setup_guild()
+    del h.redis.kv[f"prefix_notice:{GUILD_ID}"]
+
+    await h.guild_message("=invite")
+    assert len(notices(h)) == 1
+    assert notices(h)[0]["description"].endswith("such as `/invite`.")
+    assert h.redis.expiry[f"prefix_notice:{GUILD_ID}"] == 86400
+
+    await h.guild_message("=website")
+    assert len(notices(h)) == 1
+
+
+async def test_prefix_notice_uses_slash_name(h: Any) -> None:
+    h.setup_guild()
+    del h.redis.kv[f"prefix_notice:{GUILD_ID}"]
+
+    await h.guild_message("=patron")
+    assert notices(h)[0]["description"].endswith("such as `/premium info`.")
+
+
+async def test_prefix_notice_in_dm(h: Any) -> None:
+    del h.redis.kv[f"prefix_notice:{USER_ID}"]
+
+    await h.dm_message("=invite")
+    await h.dm_message("=invite")
+    assert len(notices(h)) == 1
+
+
+async def test_prefix_notice_is_not_sent_for_slash_commands(h: Any) -> None:
+    h.setup_guild()
+    del h.redis.kv[f"prefix_notice:{GUILD_ID}"]
+
+    await h.interaction("invite")
+    assert not notices(h)
+    assert f"prefix_notice:{GUILD_ID}" not in h.redis.kv
+
+
+async def test_prefix_notice_is_not_sent_for_failed_or_owner_commands(h: Any) -> None:
+    h.setup_guild(configured=False)
+    del h.redis.kv[f"prefix_notice:{GUILD_ID}"]
+
+    await h.guild_message("=viewconfig")
+    await h.guild_message("=echo hello")
+    assert not notices(h)
+    assert f"prefix_notice:{GUILD_ID}" not in h.redis.kv
+
+
+async def test_prefix_notice_is_retried_after_a_failure(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    del h.redis.kv[f"prefix_notice:{GUILD_ID}"]
+    request = h.http.request
+
+    async def request_then_fail(route: Any, **kwargs: Any) -> Any:
+        result = await request(route, **kwargs)
+        if route.method == "DELETE" and route.url.endswith(f"/channels/{TICKET_CH}"):
+            h.http.fail("POST", rf"^/channels/{TICKET_CH}/messages$", http_error(404))
+        return result
+
+    h.http.request = request_then_fail
+
+    await h.guild_message("=close", channel=TICKET_CH)
+    assert h.http.find("DELETE", rf"^/channels/{TICKET_CH}$")
+    assert f"prefix_notice:{GUILD_ID}" not in h.redis.kv
+
+    await h.guild_message("=invite")
+    assert notices(h)[-1]["description"].endswith("such as `/invite`.")
+    assert f"prefix_notice:{GUILD_ID}" in h.redis.kv

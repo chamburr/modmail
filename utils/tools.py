@@ -71,50 +71,115 @@ def _slash_param_required(param: commands.Parameter) -> bool:
     return True
 
 
-def build_slash_commands(bot: ModMail) -> list[dict[str, Any]]:
-    payload = []
+def slash_name(command: commands.Command) -> str:
+    return command.extras.get("slash", command.name)
 
+
+def get_slash_command(bot: ModMail, name: str) -> commands.Command | None:
     for command in bot.commands:
-        if command.cog_name in ["Admin", "Owner"]:
+        if slash_name(command) == name:
+            return command
+
+    return None
+
+
+def format_usage(prefix: str, command: commands.Command) -> str:
+    lines = [x.strip() for x in command.usage.split("\n")]
+    if prefix == "/":
+        lines = [
+            slash_name(command) + x[len(command.name) :] if x.startswith(command.name) else x
+            for x in lines
+        ]
+
+    return "\n".join([prefix + x for x in lines])
+
+
+def _slash_options(command: commands.Command) -> list[dict[str, Any]]:
+    options = []
+    for param in command.clean_params.values():
+        options.append(
+            {
+                "type": 3,
+                "name": param.name.lower(),
+                "description": f"The {param.name}.",
+                "required": _slash_param_required(param),
+            }
+        )
+
+    options.sort(key=lambda option: not option["required"])
+
+    return options
+
+
+def _slash_description(command: commands.Command) -> str:
+    description = command.description or command.name
+    if len(description) > 100:
+        description = description[:97] + "..."
+
+    return description
+
+
+def _slash_contexts(command: commands.Command) -> list[int]:
+    qualnames = [getattr(check, "__qualname__", "") for check in command.checks]
+    if any(qualname.startswith("guild_only.") for qualname in qualnames):
+        return [0]
+    elif any(qualname.startswith("dm_only.") for qualname in qualnames):
+        return [1]
+
+    return [0, 1]
+
+
+def build_slash_commands(bot: ModMail, restricted: bool = False) -> list[dict[str, Any]]:
+    entries: dict[str, dict[str, Any]] = {}
+
+    for command in sorted(bot.commands, key=lambda command: command.name):
+        if (command.cog_name in ["Admin", "Owner"]) is not restricted:
             continue
 
-        description = command.description or command.name
-        if len(description) > 100:
-            description = description[:97] + "..."
+        options = _slash_options(command)
+        contexts = _slash_contexts(command)
+        name, _, subcommand = slash_name(command).partition(" ")
 
-        options = []
-        for param in command.clean_params.values():
-            options.append(
+        if subcommand:
+            entry = entries.setdefault(
+                name,
                 {
-                    "type": 3,
-                    "name": param.name.lower(),
-                    "description": f"The {param.name}.",
-                    "required": _slash_param_required(param),
-                }
+                    "type": 1,
+                    "name": name,
+                    "description": f"{name.capitalize()} commands.",
+                    "contexts": [],
+                    "options": [],
+                },
             )
+            entry["contexts"] = sorted(set(entry["contexts"] + contexts))
+            option = {
+                "type": 1,
+                "name": subcommand,
+                "description": _slash_description(command),
+            }
+            if options:
+                option["options"] = options
 
-        options.sort(key=lambda option: not option["required"])
-
-        qualnames = [getattr(check, "__qualname__", "") for check in command.checks]
-        if any(qualname.startswith("guild_only.") for qualname in qualnames):
-            contexts = [0]
-        elif any(qualname.startswith("dm_only.") for qualname in qualnames):
-            contexts = [1]
+            entry["options"].append(option)
+            entry["options"].sort(key=lambda option: option["name"])
         else:
-            contexts = [0, 1]
+            entry = {
+                "type": 1,
+                "name": name,
+                "description": _slash_description(command),
+                "contexts": contexts,
+            }
+            if options:
+                entry["options"] = options
 
-        entry = {
-            "type": 1,
-            "name": command.name,
-            "description": description,
-            "contexts": contexts,
-        }
-        if options:
-            entry["options"] = options
+            entries[name] = entry
 
-        payload.append(entry)
+    payload = sorted(entries.values(), key=lambda entry: entry["name"])
 
-    payload.sort(key=lambda entry: entry["name"])
+    if restricted:
+        for entry in payload:
+            del entry["contexts"]
+            entry["default_member_permissions"] = "0"
 
     return payload
 

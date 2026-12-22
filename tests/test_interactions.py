@@ -6,6 +6,7 @@ from conftest import (
     BOT_ID,
     BOT_ROLE,
     DM_CH,
+    GENERAL_CH,
     GUILD_ID,
     MOD_ID,
     TICKET_CH,
@@ -44,7 +45,68 @@ async def test_options_become_arguments(h: Any) -> None:
 
     embed = h.http.find("PATCH", ORIGINAL)[0].embed
     assert embed["title"] == "reply"
-    assert field(embed, "Usage") == "```=reply <message>```"
+    assert field(embed, "Usage") == "```/reply <message>```"
+
+
+async def test_subcommand(h: Any) -> None:
+    h.setup_guild()
+    await h.interaction("premium", subcommand="info")
+
+    assert h.http.find("PATCH", ORIGINAL)[0].embed["title"] == "Premium"
+
+
+async def test_subcommand_options_become_arguments(h: Any) -> None:
+    h.setup_guild()
+    h.db.premium[USER_ID] = {"guild": [], "expiry": None}
+    await h.interaction("premium", {"guild": str(GUILD_ID)}, user=USER_ID, subcommand="assign")
+
+    assert h.db.premium[USER_ID]["guild"] == [GUILD_ID]
+    assert h.http.find("PATCH", ORIGINAL)[0].embed["description"] == "The server now has premium."
+
+
+async def test_unknown_command_is_ignored(h: Any) -> None:
+    h.setup_guild()
+    await h.interaction("premium", subcommand="missing")
+    await h.interaction("missing")
+
+    assert not h.http.calls
+
+
+async def test_help_uses_slash_names(h: Any) -> None:
+    h.setup_guild()
+    await h.interaction("help", {"command": "premium assign"})
+
+    embed = h.http.find("PATCH", ORIGINAL)[0].embed
+    assert embed["title"] == "premiumassign"
+    assert field(embed, "Usage") == "```/premium assign [server ID]```"
+
+
+async def test_hints_use_slash_prefix(h: Any) -> None:
+    h.setup_guild(configured=False)
+    await h.interaction("viewconfig")
+
+    assert response_embeds(h)[0]["description"] == (
+        "Your server has not been set up yet. Use `/setup` first."
+    )
+
+
+async def test_admin_command(h: Any) -> None:
+    h.setup_guild()
+    await h.interaction("echo", {"content": "hello"})
+    assert h.http.sent(GENERAL_CH)[0].content == "hello"
+
+    h.http.calls.clear()
+    await h.interaction("echo", {"content": "hello"}, user=USER_ID)
+    assert not h.http.sent(GENERAL_CH)
+    assert response_embeds(h)[0]["title"] == "Permission Denied"
+
+
+async def test_invoke_as_another_member(h: Any) -> None:
+    h.setup_guild()
+    await h.interaction("invoke", {"member": str(MOD_ID), "command": f"banuser {USER_ID}"})
+
+    assert response_embeds(h)[0]["title"] == "Permission Denied"
+    assert h.db.ban == set()
 
 
 async def test_command_that_edits_its_response(h: Any) -> None:
