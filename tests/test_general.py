@@ -15,6 +15,7 @@ from conftest import (
     OWNER_ID,
     TICKET_CH,
     USER_ID,
+    custom_ids,
     field,
     http_error,
 )
@@ -149,11 +150,21 @@ async def test_help_menu(h: Any) -> None:
     page = sent[0].embed
     assert page["title"] == "ModMail Help Menu"
     assert "run `=setup`" in page["description"]
-    assert page["footer"]["text"] == "Use the reactions to flip pages. (Page 1/8)"
+    assert page["footer"]["text"] == "Use the buttons to flip pages. (Page 1/8)"
     assert field(page, "Invite") == f"{BASE_URI}/invite"
     assert "cdn.discordapp.com" in page["thumbnail"]["url"]
 
-    assert h.http.reactions(GENERAL_CH) == ["⏮️", "◀️", "⏹️", "▶️", "⏭️"]
+    assert custom_ids(sent[0]) == [
+        "paginator:first",
+        "paginator:prev",
+        "paginator:page",
+        "paginator:next",
+        "paginator:last",
+    ]
+    buttons = sent[0].body["components"][0]["components"]
+    assert [x.get("disabled", False) for x in buttons] == [True, True, True, False, False]
+    assert buttons[2]["label"] == "Page 1/8"
+    assert h.http.reactions(GENERAL_CH) == []
 
     message_id = h.last_message_id(GENERAL_CH)
     menu = h.menu(GENERAL_CH, message_id)
@@ -170,7 +181,7 @@ async def test_help_menu(h: Any) -> None:
         "Premium",
         "Snippet",
     ]
-    assert f"reaction_menu:{GENERAL_CH}:{message_id}" in h.redis.members("reaction_menu_keys")
+    assert f"menu:{GENERAL_CH}:{message_id}" in h.redis.members("menu_keys")
 
     core = menu["data"]["all_pages"][2]
     assert field(core, "reply") == "Reply to the ticket."

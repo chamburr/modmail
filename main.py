@@ -177,11 +177,11 @@ class Scheduler:
 
     async def cleanup(self) -> None:
         while True:
-            for menu_key in await self.bot.state.smembers("reaction_menu_keys"):
+            for menu_key in await self.bot.state.smembers("menu_keys"):
                 menu = await self.bot.state.get(menu_key)
 
                 if menu is None:
-                    await self.bot.state.srem("reaction_menu_keys", menu_key)
+                    await self.bot.state.srem("menu_keys", menu_key)
                     continue
 
                 if menu["end"] > int(time.time()):
@@ -190,55 +190,18 @@ class Scheduler:
                 channel = tools.create_fake_channel(self.bot, menu_key.split(":")[1])
                 message = tools.create_fake_message(self.bot, channel, menu_key.split(":")[2])
 
-                emojis = []
-
-                if menu["kind"] == "paginator":
-                    try:
-                        await message.clear_reactions()
-                    except discord.Forbidden:
-                        emojis = ["⏮️", "◀️", "⏹️", "▶️", "⏭️"]
-                    except discord.HTTPException:
-                        pass
-                elif menu["kind"] == "confirmation":
-                    emojis = ["✅", "🔁", "❌"]
-                    try:
-                        await message.edit(ErrorEmbed("Time out. You did not choose anything."))
-                    except discord.HTTPException:
-                        emojis = []
-                elif menu["kind"] == "selection":
-                    emojis = [
-                        "1⃣",
-                        "2⃣",
-                        "3⃣",
-                        "4⃣",
-                        "5⃣",
-                        "6⃣",
-                        "7⃣",
-                        "8⃣",
-                        "9⃣",
-                        "🔟",
-                        "◀️",
-                        "▶️",
-                    ]
-                    try:
-                        await message.edit(ErrorEmbed("Time out. You did not choose anything."))
-                    except discord.HTTPException:
-                        emojis = []
-                elif menu["kind"] == "aireply":
-                    emojis = ["✅", "❌"]
-                    try:
-                        await message.edit(ErrorEmbed("Time out. You did not choose anything."))
-                    except discord.HTTPException:
-                        emojis = []
+                try:
+                    if menu["kind"] == "paginator":
+                        await message.edit(components=[])
+                    else:
+                        await message.edit(
+                            ErrorEmbed("Time out. You did not choose anything."), components=[]
+                        )
+                except discord.HTTPException:
+                    pass
 
                 await self.bot.state.delete(menu_key)
-                await self.bot.state.srem("reaction_menu_keys", menu_key)
-
-                for emoji in emojis:
-                    try:
-                        await message.remove_reaction(emoji, self.bot.user)
-                    except discord.HTTPException:
-                        pass
+                await self.bot.state.srem("menu_keys", menu_key)
 
             await asyncio.sleep(30)
 

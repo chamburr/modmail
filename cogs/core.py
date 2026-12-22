@@ -4,7 +4,6 @@ import asyncio
 import copy
 import io
 import logging
-import time
 
 from typing import Any
 
@@ -15,7 +14,8 @@ from discord.ext import commands
 from classes.bot import ModMail
 from classes.context import Context
 from classes.embed import Embed, ErrorEmbed
-from utils import checks, tools
+from classes.interaction import Interaction
+from utils import checks, components, tools
 from utils.converters import UserConverter
 
 log = logging.getLogger(__name__)
@@ -29,8 +29,20 @@ class Core(commands.Cog):
     @checks.in_database()
     @checks.is_mod()
     @commands.guild_only()
-    @commands.command(description="Reply to the ticket.", usage="reply <message>", aliases=["r"])
-    async def reply(self, ctx: Context, *, message: str) -> None:
+    @commands.command(
+        description="Reply to the ticket.",
+        usage="reply <message>",
+        aliases=["r"],
+        extras={
+            "modal": "reply_modal",
+            "ephemeral": True,
+            "options": {"message": {"hidden": True}},
+        },
+    )
+    async def reply(self, ctx: Context, *, message: str = "") -> None:
+        if not message and not ctx.message.attachments:
+            raise commands.MissingRequiredArgument(ctx.command.clean_params["message"])
+
         ctx.message.content = message
         await self.bot.cogs["ModMailEvents"].send_mail_mod(ctx.message, ctx.prefix, anon=False)
 
@@ -39,11 +51,28 @@ class Core(commands.Cog):
     @checks.is_mod()
     @commands.guild_only()
     @commands.command(
-        description="Reply to the ticket anonymously.", usage="areply <message>", aliases=["ar"]
+        description="Reply to the ticket anonymously.",
+        usage="areply <message>",
+        aliases=["ar"],
+        extras={
+            "modal": "reply_modal",
+            "ephemeral": True,
+            "options": {"message": {"hidden": True}},
+        },
     )
-    async def areply(self, ctx: Context, *, message: str) -> None:
+    async def areply(self, ctx: Context, *, message: str = "") -> None:
+        if not message and not ctx.message.attachments:
+            raise commands.MissingRequiredArgument(ctx.command.clean_params["message"])
+
         ctx.message.content = message
         await self.bot.cogs["ModMailEvents"].send_mail_mod(ctx.message, ctx.prefix, anon=True)
+
+    async def reply_modal(self, ctx: Context, values: dict[str, str]) -> dict[str, Any] | None:
+        return components.modal(
+            f"command:{ctx.command.name}",
+            "Reply Anonymously" if ctx.command.name == "areply" else "Reply",
+            components.text_input("message", "Message", components.PARAGRAPH, max_length=4000),
+        )
 
     @checks.is_modmail_channel()
     @checks.in_database()
@@ -55,6 +84,9 @@ class Core(commands.Cog):
         "optional additional instructions. This command will prompt for confirmation.",
         usage="aireply <instructions>",
         aliases=["air"],
+        extras={
+            "options": {"instructions": {"description": "Additional instructions for the AI."}}
+        },
     )
     async def aireply(self, ctx: Context, *, instructions: str | None = None) -> None:
         if self.bot.ai is None:
@@ -63,20 +95,8 @@ class Core(commands.Cog):
 
         data = await tools.get_data(self.bot, ctx.guild.id)
 
-        history = await self.generate_history(ctx.channel)
-        truncated_history = "\n".join(history.splitlines()[-100:])
-        prompt = (
-            "You are a Discord moderator for a server. The following is the entire history of "
-            "the conversation between staff and the user. Please fill in the suitable response "
-            "given the transcript. Only give 1 response option. Do not output additional text such "
-            "as 'My response would be...'. Try to appear as supportive as possible.\nHere are "
-            f"additional information you should consider (if any): {data[13]}\nHere are additional "
-            f"instructions for your response (if any): {instructions}\n\nFull transcript: "
-            f"{truncated_history}.\n\nStaff response: "
-        )
-
         try:
-            response = await self.bot.ai_generate(prompt)
+            response = await self.generate_reply(ctx.channel, data[13], instructions)
         except Exception:
             await ctx.send(ErrorEmbed("Failed to generate a response."))
             return
@@ -86,28 +106,145 @@ class Core(commands.Cog):
         except (discord.Forbidden, discord.NotFound):
             pass
 
-        msg = await ctx.send(Embed("AI Reply", response[:2048]))
+        msg = await ctx.send(
+            Embed("AI Reply", response[:2048]),
+            components=[
+                components.row(
+                    components.button("Send", "aireply:send", components.SUCCESS),
+                    components.button("Send Anonymously", "aireply:anon"),
+                    components.button("Edit", "aireply:edit"),
+                    components.button("Regenerate", "aireply:regenerate"),
+                    components.button("Discard", "aireply:discard", components.DANGER),
+                )
+            ],
+        )
 
-        await msg.add_reaction("✅")
-        await msg.add_reaction("❌")
-
-        await self.bot.state.set(
-            f"reaction_menu:{msg.channel.id}:{msg.id}",
+        await tools.create_menu(
+            self.bot,
+            msg,
+            "aireply",
             {
-                "kind": "aireply",
-                "end": int(time.time()) + 180,
-                "data": {
-                    "anon": data[10],
-                    "prefix": ctx.prefix,
-                    "author": ctx.author.id,
-                    "guild": ctx.guild.id,
-                },
+                "anon": data[10],
+                "prefix": ctx.prefix,
+                "author": ctx.author.id,
+                "guild": ctx.guild.id,
+                "instructions": instructions,
             },
         )
-        await self.bot.state.sadd(
-            "reaction_menu_keys",
-            f"reaction_menu:{msg.channel.id}:{msg.id}",
+
+    async def generate_reply(
+        self, channel: Any, prompt: str | None, instructions: str | None
+    ) -> str:
+        history = await self.generate_history(channel)
+        truncated_history = "\n".join(history.splitlines()[-100:])
+
+        return await self.bot.ai_generate(
+            "You are a Discord moderator for a server. The following is the entire history of "
+            "the conversation between staff and the user. Please fill in the suitable response "
+            "given the transcript. Only give 1 response option. Do not output additional text such "
+            "as 'My response would be...'. Try to appear as supportive as possible.\nHere are "
+            f"additional information you should consider (if any): {prompt}\nHere are additional "
+            f"instructions for your response (if any): {instructions}\n\nFull transcript: "
+            f"{truncated_history}.\n\nStaff response: "
         )
+
+    @commands.Cog.listener()
+    async def on_component(self, interaction: Interaction) -> None:
+        if interaction.kind == "ticket":
+            if interaction.action in ["close", "aclose"]:
+                await interaction.open_modal(
+                    components.modal(
+                        f"command:{interaction.action}",
+                        "Close Ticket",
+                        components.text_input(
+                            "reason",
+                            "Reason",
+                            components.PARAGRAPH,
+                            required=False,
+                            max_length=1000,
+                        ),
+                    )
+                )
+            elif interaction.action == "blacklist":
+                await self.bot.cogs["Events"].run_command(
+                    interaction.data, self.bot.get_command("blacklist")
+                )
+
+            return
+
+        if interaction.kind != "aireply":
+            return
+
+        menu, channel, message = await tools.get_menu(self.bot, interaction, "aireply")
+        if not await tools.check_menu(interaction, menu):
+            return
+
+        if interaction.action == "edit":
+            await interaction.open_modal(
+                components.modal(
+                    "aireply:edit",
+                    "Edit Reply",
+                    components.text_input(
+                        "content",
+                        "Reply",
+                        components.PARAGRAPH,
+                        value=interaction.message["embeds"][0].get("description"),
+                        max_length=2048,
+                    ),
+                )
+            )
+            return
+
+        await interaction.defer_update()
+
+        guild = await self.bot.get_guild(menu["data"]["guild"])
+        channel = await guild.get_channel(channel.id)
+
+        if interaction.action == "regenerate":
+            data = await tools.get_data(self.bot, guild.id)
+
+            try:
+                response = await self.generate_reply(
+                    channel, data[13], menu["data"].get("instructions")
+                )
+            except Exception:
+                await channel.send(ErrorEmbed("Failed to generate a response."))
+                return
+
+            await message.edit(Embed("AI Reply", response[:2048]))
+            await tools.save_menu(self.bot, channel.id, message.id, menu)
+            return
+
+        await tools.delete_menu(self.bot, channel.id, message.id)
+
+        if interaction.action == "discard":
+            try:
+                await message.delete()
+            except (discord.Forbidden, discord.NotFound):
+                pass
+
+            return
+
+        message = await channel.fetch_message(message.id)
+        message.author = await self.bot.fetch_user(menu["data"]["author"])
+        message.content = message.embeds[0].description
+        await self.bot.cogs["ModMailEvents"].send_mail_mod(
+            message,
+            menu["data"]["prefix"],
+            anon=menu["data"]["anon"] or interaction.action == "anon",
+        )
+
+    @commands.Cog.listener()
+    async def on_modal_submit(self, interaction: Interaction) -> None:
+        if interaction.kind != "aireply":
+            return
+
+        menu, channel, message = await tools.get_menu(self.bot, interaction, "aireply")
+        if not await tools.check_menu(interaction, menu):
+            return
+
+        await interaction.update(Embed("AI Reply", interaction.fields["content"][:2048]))
+        await tools.save_menu(self.bot, channel.id, message.id, menu)
 
     async def generate_history(self, channel: Any) -> str:
         history = ""
@@ -263,7 +400,9 @@ class Core(commands.Cog):
             embed.add_field("Message Logs", log_url, False)
 
             await asyncio.sleep(0.5)
-            await msg.edit(embed)
+            await msg.edit(
+                embed, components=[components.row(components.link_button("View Logs", log_url))]
+            )
             return
 
         try:
@@ -276,7 +415,12 @@ class Core(commands.Cog):
     @checks.is_mod()
     @checks.bot_has_permissions(manage_channels=True)
     @commands.guild_only()
-    @commands.command(description="Close the ticket.", usage="close [reason]", aliases=["c"])
+    @commands.command(
+        description="Close the ticket.",
+        usage="close [reason]",
+        aliases=["c"],
+        extras={"options": {"reason": {"description": "The reason shown to the user."}}},
+    )
     async def close(self, ctx: Context, *, reason: str | None = None) -> None:
         await self.close_channel(ctx, reason)
 
@@ -286,7 +430,10 @@ class Core(commands.Cog):
     @checks.bot_has_permissions(manage_channels=True)
     @commands.guild_only()
     @commands.command(
-        description="Close the ticket anonymously.", usage="aclose [reason]", aliases=["ac"]
+        description="Close the ticket anonymously.",
+        usage="aclose [reason]",
+        aliases=["ac"],
+        extras={"options": {"reason": {"description": "The reason shown to the user."}}},
     )
     async def aclose(self, ctx: Context, *, reason: str | None = None) -> None:
         await self.close_channel(ctx, reason, True)
@@ -295,7 +442,14 @@ class Core(commands.Cog):
     @checks.is_mod()
     @checks.bot_has_permissions(manage_channels=True)
     @commands.guild_only()
-    @commands.command(description="Close all the tickets.", usage="closeall [reason]")
+    @commands.command(
+        description="Close all the tickets.",
+        usage="closeall [reason]",
+        extras={
+            "confirm": "This will close every open ticket in this server.",
+            "options": {"reason": {"description": "The reason shown to the users."}},
+        },
+    )
     async def closeall(self, ctx: Context, *, reason: str | None = None) -> None:
         for channel in await ctx.guild.text_channels():
             if tools.is_modmail_channel(channel):
@@ -313,7 +467,14 @@ class Core(commands.Cog):
     @checks.is_mod()
     @checks.bot_has_permissions(manage_channels=True)
     @commands.guild_only()
-    @commands.command(description="Close all the tickets anonymously.", usage="acloseall [reason]")
+    @commands.command(
+        description="Close all the tickets anonymously.",
+        usage="acloseall [reason]",
+        extras={
+            "confirm": "This will close every open ticket in this server.",
+            "options": {"reason": {"description": "The reason shown to the users."}},
+        },
+    )
     async def acloseall(self, ctx: Context, *, reason: str | None = None) -> None:
         for channel in await ctx.guild.text_channels():
             if tools.is_modmail_channel(channel):
@@ -335,6 +496,14 @@ class Core(commands.Cog):
         "provided, this will blacklist the user of the current ticket.",
         usage="blacklist [users]",
         aliases=["block"],
+        extras={
+            "options": {
+                "users": {
+                    "description": "The user to blacklist. Leave empty for the current ticket."
+                },
+                "check": {"hidden": True},
+            }
+        },
     )
     async def blacklist(
         self,
@@ -379,6 +548,16 @@ class Core(commands.Cog):
         "this will whitelist the user of the current ticket.",
         usage="whitelist [users]",
         aliases=["unblock"],
+        extras={
+            "options": {
+                "users": {
+                    "type": 3,
+                    "description": "The user to whitelist. Leave empty for the current ticket.",
+                    "autocomplete": "blacklist",
+                },
+                "check": {"hidden": True},
+            }
+        },
     )
     async def whitelist(
         self,
@@ -418,7 +597,11 @@ class Core(commands.Cog):
     @checks.in_database()
     @checks.is_mod()
     @commands.guild_only()
-    @commands.command(description="Remove all users from the blacklist.", usage="blacklistclear")
+    @commands.command(
+        description="Remove all users from the blacklist.",
+        usage="blacklistclear",
+        extras={"confirm": "This will remove every user from the blacklist."},
+    )
     async def blacklistclear(self, ctx: Context) -> None:
         async with self.bot.pool.acquire() as conn:
             await conn.execute("UPDATE data SET blacklist=$1 WHERE guild=$2", [], ctx.guild.id)
@@ -438,7 +621,7 @@ class Core(commands.Cog):
         all_pages = []
         for chunk in [blacklist[i : i + 25] for i in range(0, len(blacklist), 25)]:
             page = Embed("Blacklist", "\n".join([f"<@{user}> ({user})" for user in chunk]))
-            page.set_footer("Use the reactions to flip pages.")
+            page.set_footer("Use the buttons to flip pages.")
             all_pages.append(page)
 
         if len(all_pages) == 1:

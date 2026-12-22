@@ -4,7 +4,17 @@ from typing import Any
 
 import pytest
 
-from conftest import DM_CH, GENERAL_CH, GUILD_ID, MOD_ID, OTHER_GUILD_ID, TICKET_CH, USER_ID, field
+from conftest import (
+    DM_CH,
+    GENERAL_CH,
+    GUILD_ID,
+    MOD_ID,
+    OTHER_GUILD_ID,
+    TICKET_CH,
+    USER_ID,
+    custom_ids,
+    field,
+)
 
 
 def add_snippet(h: Any, name: str, content: str) -> None:
@@ -94,6 +104,8 @@ async def test_snippetremove_and_clear(h: Any) -> None:
     assert h.find_embed(contains="A snippet with that name was not found.")
 
     await h.guild_message("=snippetclear", author=MOD_ID)
+    assert list(h.db.snippet) == [(GUILD_ID, "two")]
+    await h.confirm(user=MOD_ID)
     assert h.db.snippet == {}
     assert h.find_embed(contains="All snippets were removed successfully.")
 
@@ -129,7 +141,7 @@ async def test_viewsnippet_paginates(h: Any) -> None:
         add_snippet(h, f"s{index:02}", "content")
     await h.guild_message("=viewsnippets", author=MOD_ID)
 
-    assert len(h.http.reactions(GENERAL_CH)) == 5
+    assert len(custom_ids(h.http.sent(GENERAL_CH)[0])) == 5
     menu = h.menu(GENERAL_CH, h.last_message_id(GENERAL_CH))
     assert [len(x["fields"]) for x in menu["data"]["all_pages"]] == [10, 1]
 

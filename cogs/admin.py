@@ -53,7 +53,7 @@ class Admin(commands.Cog):
                 else:
                     page.description += f"\n{guild}"
 
-            page.set_footer("Use the reactions to flip pages.")
+            page.set_footer("Use the buttons to flip pages.")
             all_pages.append(page)
 
         await tools.create_paginator(self.bot, ctx, all_pages)
@@ -93,7 +93,14 @@ class Admin(commands.Cog):
         await ctx.send(Embed("Successfully assigned that user premium temporarily."))
 
     @checks.is_admin()
-    @commands.command(description="Remove a user's premium.", usage="wipepremium <user>")
+    @commands.command(
+        description="Remove a user's premium.",
+        usage="wipepremium <user>",
+        extras={
+            "confirm": "This will remove the user's premium and the premium data of every "
+            "server they assigned it to."
+        },
+    )
     async def wipepremium(self, ctx: Context, *, user: UserConverter) -> None:
         async with self.bot.pool.acquire() as conn:
             res = await conn.fetchrow("SELECT guild FROM premium WHERE identifier=$1", user.id)
@@ -169,7 +176,11 @@ class Admin(commands.Cog):
         )
 
     @checks.is_admin()
-    @commands.command(description="Restart all clusters.", usage="restart")
+    @commands.command(
+        description="Restart all clusters.",
+        usage="restart",
+        extras={"confirm": "This will restart every cluster of the bot."},
+    )
     async def restart(self, ctx: Context) -> None:
         await ctx.send(Embed("Restarting..."))
         await self.bot.session.post(f"{self.bot.http_uri}/restart")
