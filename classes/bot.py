@@ -79,7 +79,6 @@ class ModMail(commands.AutoShardedBot):
 
         self._enabled_events = [
             "MESSAGE_CREATE",
-            "MESSAGE_REACTION_ADD",
             "INTERACTION_CREATE",
             "READY",
         ]

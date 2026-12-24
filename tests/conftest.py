@@ -350,6 +350,12 @@ class FakePool:
                 "author": args[3],
             }
             return "INSERT 0 1"
+        if q == "UPDATE snippet SET content=$1 WHERE name=$2 AND guild=$3":
+            row = self.snippet.get((args[2], args[1]))
+            if row is None:
+                return "UPDATE 0"
+            row["content"] = args[0]
+            return "UPDATE 1"
         if q == "DELETE FROM snippet WHERE name=$1 AND guild=$2":
             return f"DELETE {1 if self.snippet.pop((args[1], args[0]), None) else 0}"
         if q == "DELETE FROM snippet WHERE guild=$1":
@@ -398,10 +404,16 @@ class Call:
         self.files = [x.filename for x in (kwargs.get("files") or [])]
 
     @property
+    def payload(self) -> Any:
+        if self.path.endswith("/callback") and isinstance(self.body.get("data"), dict):
+            return self.body["data"]
+        return self.body
+
+    @property
     def embeds(self) -> list[dict[str, Any]]:
-        if not isinstance(self.body, dict):
+        if not isinstance(self.payload, dict):
             return []
-        return list(self.body.get("embeds") or [])
+        return list(self.payload.get("embeds") or [])
 
     @property
     def embed(self) -> dict[str, Any] | None:
@@ -409,7 +421,7 @@ class Call:
 
     @property
     def content(self) -> str | None:
-        return self.body.get("content") if isinstance(self.body, dict) else None
+        return self.payload.get("content") if isinstance(self.payload, dict) else None
 
     def __repr__(self) -> str:
         summary = ""
@@ -463,7 +475,11 @@ class FakeDiscord:
                 continue
             if channel is not None and not call.path.startswith(f"/channels/{channel}/messages"):
                 continue
-            if "/messages" in call.path or call.path.startswith("/webhooks/"):
+            if (
+                "/messages" in call.path
+                or call.path.startswith("/webhooks/")
+                or call.path.endswith("/callback")
+            ):
                 result.extend(call.embeds)
         return result
 
@@ -514,8 +530,16 @@ class FakeDiscord:
             "tts": False,
             "mentions": [],
             "mention_roles": [],
-            "flags": 0,
-            "components": [],
+            "flags": (
+                call.payload.get("flags", existing.get("flags", 0))
+                if isinstance(call.payload, dict)
+                else 0
+            ),
+            "components": (
+                call.payload["components"]
+                if isinstance(call.payload, dict) and "components" in call.payload
+                else existing.get("components", [])
+            ),
         }
         self.messages[(channel_id, message_id)] = message
         return copy.deepcopy(message)
@@ -560,11 +584,15 @@ class FakeDiscord:
         match = re.fullmatch(r"/webhooks/(\d+)/([^/]+)(/messages/(@original|\d+))?", path)
         if match:
             message_id = match.group(4)
+            if m == "DELETE":
+                return None
             return self._message(
                 0, call, int(message_id) if message_id and message_id.isdigit() else None
             )
 
         if re.fullmatch(r"/interactions/\d+/[^/]+/callback", path):
+            if call.body.get("type") == 4:
+                return {"resource": {"type": 4, "message": self._message(0, call)}}
             return None
 
         match = re.fullmatch(r"/guilds/(\d+)/channels", path)
@@ -949,6 +977,43 @@ class Harness:
             data["member"] = dict(self.http.members[(guild, user)])
         await self.gateway("MESSAGE_REACTION_ADD", data)
 
+    def _interaction_data(
+        self, kind: int, body: dict[str, Any], user: int, channel: int, guild: int | None
+    ) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "id": str(self.http.next_id()),
+            "application_id": str(BOT_ID),
+            "type": kind,
+            "token": "interaction-token",
+            "channel_id": str(channel),
+            "data": body,
+        }
+        if guild is not None:
+            data["guild_id"] = str(guild)
+            data["member"] = dict(self.http.members[(guild, user)])
+            data["member"]["permissions"] = "8" if user == OWNER_ID else "0"
+        else:
+            data["user"] = USERS[user]
+        return data
+
+    def _command_body(
+        self,
+        name: str,
+        options: dict[str, Any] | None,
+        subcommand: str | None,
+        types: dict[str, int] | None = None,
+        focused: str | None = None,
+    ) -> dict[str, Any]:
+        values = []
+        for key, value in (options or {}).items():
+            option = {"name": key, "type": (types or {}).get(key, 3), "value": value}
+            if key == focused:
+                option["focused"] = True
+            values.append(option)
+        if subcommand is not None:
+            values = [{"name": subcommand, "type": 1, "options": values}]
+        return {"id": str(self.http.next_id()), "name": name, "type": 1, "options": values}
+
     async def interaction(
         self,
         name: str,
@@ -957,36 +1022,97 @@ class Harness:
         channel: int = GENERAL_CH,
         guild: int | None = GUILD_ID,
         subcommand: str | None = None,
+        types: dict[str, int] | None = None,
+        resolved: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        values = [
-            {"name": key, "type": 3, "value": value} for key, value in (options or {}).items()
-        ]
-        if subcommand is not None:
-            values = [{"name": subcommand, "type": 1, "options": values}]
-
-        data: dict[str, Any] = {
-            "id": str(self.http.next_id()),
-            "application_id": str(BOT_ID),
-            "type": 2,
-            "token": "interaction-token",
-            "channel_id": str(channel),
-            "data": {
-                "id": str(self.http.next_id()),
-                "name": name,
-                "type": 1,
-                "options": values,
-            },
-        }
-        if guild is not None:
-            data["guild_id"] = str(guild)
-            data["member"] = dict(self.http.members[(guild, user)])
-        else:
-            data["user"] = USERS[user]
+        body = self._command_body(name, options, subcommand, types)
+        if resolved is not None:
+            body["resolved"] = resolved
+        data = self._interaction_data(2, body, user, channel, guild)
         await self.gateway("INTERACTION_CREATE", data)
         return data
 
+    async def autocomplete(
+        self,
+        name: str,
+        focused: str,
+        value: str = "",
+        user: int = OWNER_ID,
+        channel: int = GENERAL_CH,
+        guild: int | None = GUILD_ID,
+        subcommand: str | None = None,
+    ) -> list[dict[str, str]]:
+        body = self._command_body(name, {focused: value}, subcommand, focused=focused)
+        data = self._interaction_data(4, body, user, channel, guild)
+        await self.gateway("INTERACTION_CREATE", data)
+        call = self.http.find("POST", rf"^/interactions/{data['id']}/")[0]
+        assert call.body["type"] == 8
+        return call.body["data"]["choices"]
+
+    async def component(
+        self,
+        custom_id: str,
+        message_id: int | str,
+        channel: int = GENERAL_CH,
+        user: int = OWNER_ID,
+        guild: int | None = GUILD_ID,
+        values: list[str] | None = None,
+    ) -> dict[str, Any]:
+        message = (
+            self.http.messages.get((channel, int(message_id)))
+            or self.http.messages.get((0, int(message_id)))
+            or {"id": str(message_id), "embeds": [], "components": []}
+        )
+        body: dict[str, Any] = {"custom_id": custom_id, "component_type": 2}
+        if values is not None:
+            body["component_type"] = 3
+            body["values"] = values
+        data = self._interaction_data(3, body, user, channel, guild)
+        data["message"] = copy.deepcopy(message)
+        await self.gateway("INTERACTION_CREATE", data)
+        return data
+
+    async def modal_submit(
+        self,
+        custom_id: str,
+        fields: dict[str, str],
+        message_id: int | str | None = None,
+        channel: int = GENERAL_CH,
+        user: int = OWNER_ID,
+        guild: int | None = GUILD_ID,
+    ) -> dict[str, Any]:
+        body = {
+            "custom_id": custom_id,
+            "components": [
+                {"type": 1, "components": [{"type": 4, "custom_id": key, "value": value}]}
+                for key, value in fields.items()
+            ],
+        }
+        data = self._interaction_data(5, body, user, channel, guild)
+        if message_id is not None:
+            data["message"] = copy.deepcopy(
+                self.http.messages.get((channel, int(message_id)))
+                or self.http.messages.get((0, int(message_id)))
+            )
+        await self.gateway("INTERACTION_CREATE", data)
+        return data
+
+    async def confirm(
+        self,
+        channel: int = GENERAL_CH,
+        user: int = OWNER_ID,
+        guild: int | None = GUILD_ID,
+        action: str = "yes",
+    ) -> dict[str, Any]:
+        return await self.component(
+            f"confirm:{action}", self.last_message_id(channel), channel, user, guild
+        )
+
+    def callbacks(self, data: dict[str, Any]) -> list[Call]:
+        return self.http.find("POST", rf"^/interactions/{data['id']}/")
+
     def menu(self, channel: int, message_id: int | str) -> Any:
-        return self.redis.get_json(f"reaction_menu:{channel}:{message_id}")
+        return self.redis.get_json(f"menu:{channel}:{message_id}")
 
     def last_message_id(self, channel: int) -> int:
         ids = [key[1] for key in self.http.messages if key[0] == channel]
@@ -1027,6 +1153,21 @@ class Harness:
             if x.get("title") in ("Unknown Error", "Unknown HTTP Exception")
         ]
         assert not unknown, f"A command failed: {unknown}"
+
+
+def custom_ids(source: Any) -> list[str]:
+    body = source.body if isinstance(source, Call) else source
+    if isinstance(body, dict) and body.get("type") in (4, 7, 9) and "data" in body:
+        body = body["data"]
+    result = []
+    for row in body.get("components") or []:
+        for component in row.get("components", []):
+            result.append(component.get("custom_id") or component.get("url"))
+    return result
+
+
+def direct(h: Any) -> list[Call]:
+    return [x for x in h.http.find("POST", r"/callback$") if x.body.get("type") == 4]
 
 
 def field(embed: dict[str, Any], name: str) -> str | None:

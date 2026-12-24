@@ -12,12 +12,22 @@ from discord.role import Role
 from classes.bot import ModMail
 from classes.context import Context
 from classes.embed import Embed, ErrorEmbed
-from utils import checks, tools
+from classes.guild import Guild
+from classes.interaction import Interaction
+from utils import checks, components, tools
 from utils.converters import CategoryConverter, ChannelConverter, PingRoleConverter, RoleConverter
 
 log = logging.getLogger(__name__)
 
 CATEGORY_CHANNEL_LIMIT = 50
+
+LOGGING_MODES = ["disabled", "ai", "plain"]
+
+TEXT_SETTINGS = {
+    "greeting": ("welcome", 5, "Greeting Message"),
+    "closing": ("goodbye", 6, "Closing Message"),
+    "aiprompt": ("aiprompt", 13, "AI Prompt"),
+}
 
 
 class Configuration(commands.Cog):
@@ -25,12 +35,12 @@ class Configuration(commands.Cog):
         self.bot = bot
 
     async def _get_overwrites(
-        self, ctx: Context, roles: list[int]
+        self, guild: Guild, roles: list[int]
     ) -> dict[Any, PermissionOverwrite]:
-        overwrites = {await ctx.guild.default_role(): PermissionOverwrite(read_messages=False)}
+        overwrites = {await guild.default_role(): PermissionOverwrite(read_messages=False)}
 
         for role in roles:
-            role = await ctx.guild.get_role(role)
+            role = await guild.get_role(role)
             if role:
                 overwrites[role] = PermissionOverwrite(
                     read_messages=True,
@@ -64,7 +74,7 @@ class Configuration(commands.Cog):
             await msg.edit(ErrorEmbed("The bot has already been set up."))
             return
 
-        overwrites = await self._get_overwrites(ctx, data[3])
+        overwrites = await self._get_overwrites(ctx.guild, data[3])
         category = await ctx.guild.create_category(name="ModMail", overwrites=overwrites)
         logging_channel = await ctx.guild.create_text_channel(name="modmail-log", category=category)
 
@@ -84,7 +94,12 @@ class Configuration(commands.Cog):
                 "messages, advanced logging that includes chat history, as well as the snippet "
                 "functionality. You will also receive priority support in our server. For more "
                 f"information, see `{ctx.prefix}premium`.",
-            )
+            ),
+            components=[
+                components.row(
+                    components.link_button("Get Premium", f"{self.bot.config.BASE_URI}/premium")
+                )
+            ],
         )
 
         await ctx.send(
@@ -103,6 +118,14 @@ class Configuration(commands.Cog):
         description="Change the prefix or view the current prefix.",
         usage="prefix [new prefix]",
         aliases=["setprefix"],
+        extras={
+            "options": {
+                "prefix": {
+                    "description": "The new prefix. Leave empty to view the current one.",
+                    "max_length": 10,
+                }
+            }
+        },
     )
     async def prefix(self, ctx: Context, *, prefix: str | None = None) -> None:
         if prefix is None:
@@ -139,6 +162,7 @@ class Configuration(commands.Cog):
     @commands.command(
         description="Re-create the category for the ModMail channels or use an existing category.",
         usage="category [category | name]",
+        extras={"options": {"name": {"description": "The category name.", "max_length": 100}}},
     )
     async def category(
         self, ctx: Context, category: CategoryConverter | None, *, name: str | None = None
@@ -166,7 +190,7 @@ class Configuration(commands.Cog):
                 )
                 return
 
-            overwrites = await self._get_overwrites(ctx, data[3])
+            overwrites = await self._get_overwrites(ctx.guild, data[3])
             category = await ctx.guild.create_category(name=name, overwrites=overwrites)
 
             async with self.bot.pool.acquire() as conn:
@@ -240,10 +264,16 @@ class Configuration(commands.Cog):
     @checks.has_permissions(administrator=True)
     @commands.guild_only()
     @commands.command(
-        description="Set or clear the roles that have access to ticket related commands and "
-        "replying to tickets.",
+        description="Set the roles that have access to ticket related commands and replying to "
+        "tickets. Choose them from a menu if no roles are specified.",
         aliases=["modrole", "supportrole"],
         usage="accessrole [roles]",
+        extras={
+            "options": {
+                "roles": {"description": "Role mentions or IDs. Leave empty to use a menu."},
+                "check": {"hidden": True},
+            }
+        },
     )
     async def accessrole(
         self,
@@ -252,11 +282,30 @@ class Configuration(commands.Cog):
         *,
         check: str | None = None,
     ) -> None:
-        if roles is None:
-            roles = []
-
         if check:
             await ctx.send(ErrorEmbed("The role(s) are not found. Please try again."))
+            return
+
+        if roles is None:
+            data = await tools.get_data(self.bot, ctx.guild.id)
+            await ctx.send(
+                Embed(
+                    "Access Roles",
+                    "Select the roles that have access to ticket related commands and replying "
+                    "to tickets. Remove every role to clear them.",
+                ),
+                components=[
+                    components.row(
+                        components.role_select(
+                            "config:accessrole",
+                            "Select the access roles",
+                            min_values=0,
+                            max_values=10,
+                            default=await self._existing_roles(ctx.guild, data[3]),
+                        )
+                    )
+                ],
+            )
             return
 
         if len(roles) > 10:
@@ -270,48 +319,86 @@ class Configuration(commands.Cog):
 
         msg = await ctx.send(Embed("Updating roles..."))
 
-        old_data = await tools.get_data(self.bot, ctx.guild.id)
+        if not await self._set_access_roles(ctx.guild, [role.id for role in roles]):
+            await msg.edit(
+                ErrorEmbed(
+                    "The role(s) are updated successfully. The permission overwrites for the "
+                    "category failed to be changed. Update my permissions and try again or set "
+                    "the overwrites manually."
+                )
+            )
+            return
+
+        await msg.edit(Embed("The role(s) are updated successfully."))
+
+    async def _set_access_roles(self, guild: Guild, roles: list[int]) -> bool:
+        old_data = await tools.get_data(self.bot, guild.id)
 
         async with self.bot.pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE data SET accessrole=$1 WHERE guild=$2",
-                [role.id for role in roles],
-                ctx.guild.id,
-            )
+            await conn.execute("UPDATE data SET accessrole=$1 WHERE guild=$2", roles, guild.id)
 
-        data = await tools.get_data(self.bot, ctx.guild.id)
-        category = await ctx.guild.get_channel(data[2])
+        data = await tools.get_data(self.bot, guild.id)
+        category = await guild.get_channel(data[2])
 
         if category and roles:
             try:
                 for role in old_data[3]:
-                    role = await ctx.guild.get_role(role)
+                    role = await guild.get_role(role)
 
                     if role:
                         await category.set_permissions(target=role, overwrite=None)
 
-                for role, permission in (await self._get_overwrites(ctx, data[3])).items():
+                for role, permission in (await self._get_overwrites(guild, data[3])).items():
                     await category.set_permissions(target=role, overwrite=permission)
             except Forbidden:
-                await msg.edit(
-                    ErrorEmbed(
-                        "The role(s) are updated successfully. The permission overwrites for the "
-                        "category failed to be changed. Update my permissions and try again or set "
-                        "the overwrites manually."
-                    )
-                )
-                return
+                return False
 
-        await msg.edit(Embed("The role(s) are updated successfully."))
+        return True
+
+    async def _existing_roles(self, guild: Guild, roles: list[int]) -> list[int]:
+        return [x for x in roles if x != guild.id and await guild.get_role(x)]
+
+    async def _ping_components(self, guild: Guild, roles: list[int]) -> list[dict[str, Any]]:
+        everyone = guild.id in roles
+        here = -1 in roles
+
+        return [
+            components.row(
+                components.role_select(
+                    "config:pingrole",
+                    "Select the roles to mention",
+                    min_values=0,
+                    max_values=8,
+                    default=(await self._existing_roles(guild, roles))[:8],
+                )
+            ),
+            components.row(
+                components.button(
+                    f"@everyone: {'On' if everyone else 'Off'}",
+                    "config:pingeveryone",
+                    components.SUCCESS if everyone else components.SECONDARY,
+                ),
+                components.button(
+                    f"@here: {'On' if here else 'Off'}",
+                    "config:pinghere",
+                    components.SUCCESS if here else components.SECONDARY,
+                ),
+            ),
+        ]
 
     @checks.in_database()
     @checks.has_permissions(administrator=True)
     @commands.guild_only()
     @commands.command(
-        description="Set or clear the roles mentioned when a ticket is opened. You can also use "
-        "`everyone` and `here`.",
+        description="Set the roles mentioned when a ticket is opened. You can also use "
+        "`everyone` and `here`. Choose them from a menu if no roles are specified.",
         aliases=["mentionrole"],
         usage="pingrole [roles]",
+        extras={
+            "options": {
+                "roles": {"description": "Role mentions or IDs. Leave empty to use a menu."}
+            }
+        },
     )
     async def pingrole(
         self,
@@ -319,7 +406,16 @@ class Configuration(commands.Cog):
         roles: commands.Greedy[PingRoleConverter] = None,
     ) -> None:
         if roles is None:
-            roles = []
+            data = await tools.get_data(self.bot, ctx.guild.id)
+            await ctx.send(
+                Embed(
+                    "Ping Roles",
+                    "Select the roles that are mentioned when a ticket is opened. Remove every "
+                    "role and turn off both buttons to clear them.",
+                ),
+                components=await self._ping_components(ctx.guild, data[8]),
+            )
+            return
 
         role_ids = []
         for role in roles:
@@ -359,6 +455,14 @@ class Configuration(commands.Cog):
         description="Toggle ticket logging and optionally in an existing channel.",
         aliases=["logs"],
         usage="logging [channel]",
+        extras={
+            "options": {
+                "channel": {
+                    "description": "An existing channel to log tickets in. Leave empty to "
+                    "toggle logging."
+                }
+            }
+        },
     )
     async def logging(self, ctx: Context, channel: ChannelConverter | None) -> None:
         data = await tools.get_data(self.bot, ctx.guild.id)
@@ -396,21 +500,48 @@ class Configuration(commands.Cog):
     @commands.command(
         description="Toggle whether commands are required to reply to a ticket.",
         aliases=["commandrequired"],
-        usage="commandonly",
+        usage="commandonly [enabled]",
+        extras={
+            "options": {"enabled": {"description": "Whether to enable it. Leave empty to toggle."}}
+        },
     )
-    async def commandonly(self, ctx: Context) -> None:
+    async def commandonly(self, ctx: Context, enabled: bool | None = None) -> None:
         data = await tools.get_data(self.bot, ctx.guild.id)
+        if enabled is None:
+            enabled = data[11] is False
 
         async with self.bot.pool.acquire() as conn:
             await conn.execute(
-                "UPDATE data SET commandonly=$1 WHERE guild=$2",
-                True if data[11] is False else False,
-                ctx.guild.id,
+                "UPDATE data SET commandonly=$1 WHERE guild=$2", enabled, ctx.guild.id
             )
 
-        await ctx.send(
-            Embed(f"Command only mode is {'enabled' if data[11] is False else 'disabled'}.")
+        await ctx.send(Embed(f"Command only mode is {'enabled' if enabled else 'disabled'}."))
+
+    async def _text_modal(self, ctx: Context, setting: str) -> dict[str, Any]:
+        _, index, title = TEXT_SETTINGS[setting]
+        data = await tools.get_data(self.bot, ctx.guild.id)
+
+        return components.modal(
+            f"command:{ctx.command.name}",
+            title,
+            components.text_input(
+                "text",
+                "Text (leave empty to clear)",
+                components.PARAGRAPH,
+                value=data[index],
+                required=False,
+                max_length=2000,
+            ),
         )
+
+    async def greeting_modal(self, ctx: Context, values: dict[str, str]) -> dict[str, Any] | None:
+        return await self._text_modal(ctx, "greeting")
+
+    async def closing_modal(self, ctx: Context, values: dict[str, str]) -> dict[str, Any] | None:
+        return await self._text_modal(ctx, "closing")
+
+    async def aiprompt_modal(self, ctx: Context, values: dict[str, str]) -> dict[str, Any] | None:
+        return await self._text_modal(ctx, "aiprompt")
 
     @checks.in_database()
     @checks.is_premium()
@@ -421,6 +552,10 @@ class Configuration(commands.Cog):
         "`{username}`, `{userid}` and `{usermention}` can be used.",
         aliases=["welcomemessage", "greetmessage"],
         usage="greetingmessage [text]",
+        extras={
+            "modal": "greeting_modal",
+            "options": {"text": {"hidden": True}},
+        },
     )
     async def greetingmessage(self, ctx: Context, *, text: str | None = None) -> None:
         async with self.bot.pool.acquire() as conn:
@@ -437,6 +572,10 @@ class Configuration(commands.Cog):
         "`{username}`, `{userid}` and `{usermention}` can be used.",
         aliases=["goodbyemessage", "closemessage"],
         usage="closingmessage [text]",
+        extras={
+            "modal": "closing_modal",
+            "options": {"text": {"hidden": True}},
+        },
     )
     async def closingmessage(self, ctx: Context, *, text: str | None = None) -> None:
         async with self.bot.pool.acquire() as conn:
@@ -449,24 +588,40 @@ class Configuration(commands.Cog):
     @checks.has_permissions(administrator=True)
     @commands.guild_only()
     @commands.command(
-        description="Toggle advanced logging which includes messages sent and received, between "
-        "disabled, enabled with AI summary, and enabled without AI summary.",
+        description="Set advanced logging which includes messages sent and received, to "
+        "disabled, enabled with AI summary, or enabled without AI summary. Cycles between them "
+        "if no mode is specified.",
         aliases=["advancedlogging", "advancedlogs"],
-        usage="loggingplus",
+        usage="loggingplus [disabled|ai|plain]",
+        extras={
+            "options": {
+                "mode": {
+                    "description": "The logging mode. Leave empty to switch to the next one.",
+                    "choices": [
+                        {"name": "Disabled", "value": "disabled"},
+                        {"name": "Enabled with AI summary", "value": "ai"},
+                        {"name": "Enabled without AI summary", "value": "plain"},
+                    ],
+                }
+            }
+        },
     )
-    async def loggingplus(self, ctx: Context) -> None:
+    async def loggingplus(self, ctx: Context, mode: str | None = None) -> None:
         data = await tools.get_data(self.bot, ctx.guild.id)
 
-        async with self.bot.pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE data SET loggingplus=$1 WHERE guild=$2",
-                (data[7] + 1) % 3,
-                ctx.guild.id,
-            )
+        if mode is None:
+            value = (data[7] + 1) % 3
+        elif mode.lower() in LOGGING_MODES:
+            value = LOGGING_MODES.index(mode.lower())
+        else:
+            raise commands.BadArgument("Invalid logging mode.")
 
-        if data[7] == 0:
+        async with self.bot.pool.acquire() as conn:
+            await conn.execute("UPDATE data SET loggingplus=$1 WHERE guild=$2", value, ctx.guild.id)
+
+        if value == 1:
             await ctx.send(Embed("Advanced logging is enabled with AI summary."))
-        elif data[7] == 1:
+        elif value == 2:
             await ctx.send(Embed("Advanced logging is enabled without AI summary."))
         else:
             await ctx.send(Embed("Advanced logging is disabled."))
@@ -474,20 +629,22 @@ class Configuration(commands.Cog):
     @checks.in_database()
     @checks.has_permissions(administrator=True)
     @commands.guild_only()
-    @commands.command(description="Toggle default anonymous messages.", usage="anonymous")
-    async def anonymous(self, ctx: Context) -> None:
+    @commands.command(
+        description="Toggle default anonymous messages.",
+        usage="anonymous [enabled]",
+        extras={
+            "options": {"enabled": {"description": "Whether to enable it. Leave empty to toggle."}}
+        },
+    )
+    async def anonymous(self, ctx: Context, enabled: bool | None = None) -> None:
         data = await tools.get_data(self.bot, ctx.guild.id)
+        if enabled is None:
+            enabled = data[10] is False
 
         async with self.bot.pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE data SET anonymous=$1 WHERE guild=$2",
-                True if data[10] is False else False,
-                ctx.guild.id,
-            )
+            await conn.execute("UPDATE data SET anonymous=$1 WHERE guild=$2", enabled, ctx.guild.id)
 
-        await ctx.send(
-            Embed(f"Anonymous messaging is {'enabled' if data[10] is False else 'disabled'}.")
-        )
+        await ctx.send(Embed(f"Anonymous messaging is {'enabled' if enabled else 'disabled'}."))
 
     @checks.in_database()
     @checks.has_permissions(administrator=True)
@@ -496,6 +653,9 @@ class Configuration(commands.Cog):
         description="Toggle whether tickets can be created, optionally with reason if disabling.",
         aliases=["enable", "disable"],
         usage="toggle [reason]",
+        extras={
+            "options": {"reason": {"description": "The reason shown to users when disabling."}}
+        },
     )
     async def toggle(self, ctx: Context, *, reason: str = "") -> None:
         data = await tools.get_data(self.bot, ctx.guild.id)
@@ -518,6 +678,10 @@ class Configuration(commands.Cog):
     @commands.command(
         description="Set or clear the additional AI prompt used by the `aireply` command.",
         usage="aiprompt [text]",
+        extras={
+            "modal": "aiprompt_modal",
+            "options": {"text": {"hidden": True}},
+        },
     )
     async def aiprompt(self, ctx: Context, *, text: str | None = None) -> None:
         async with self.bot.pool.acquire() as conn:
@@ -590,6 +754,73 @@ class Configuration(commands.Cog):
         embed.add_field("AI Prompt", "*Not set*" if prompt is None else prompt, False)
 
         await ctx.send(embed)
+
+    async def _authorize(self, interaction: Interaction) -> bool:
+        if not interaction.guild_id:
+            return False
+
+        if not interaction.is_administrator:
+            await interaction.reply(
+                ErrorEmbed(
+                    "Permission Denied",
+                    "You do not have permission to use this. Permissions needed: Administrator.",
+                )
+            )
+            return False
+
+        return True
+
+    @commands.Cog.listener()
+    async def on_component(self, interaction: Interaction) -> None:
+        if interaction.kind != "config":
+            return
+
+        action = interaction.action
+        if action not in ["accessrole", "pingrole", "pingeveryone", "pinghere"]:
+            return
+
+        if not await self._authorize(interaction):
+            return
+
+        guild = await self.bot.get_guild(interaction.guild_id)
+        data = await tools.get_data(self.bot, guild.id)
+
+        if action == "accessrole":
+            await interaction.defer_update()
+
+            if await self._set_access_roles(guild, [int(x) for x in interaction.values]):
+                await interaction.edit(
+                    Embed("The role(s) are updated successfully."), components=[]
+                )
+            else:
+                await interaction.edit(
+                    ErrorEmbed(
+                        "The role(s) are updated successfully. The permission overwrites for the "
+                        "category failed to be changed. Update my permissions and try again or "
+                        "set the overwrites manually."
+                    ),
+                    components=[],
+                )
+
+            return
+
+        roles = list(data[8])
+
+        if action == "pingrole":
+            roles = [x for x in roles if x in [guild.id, -1]] + [
+                int(x) for x in interaction.values if int(x) != guild.id
+            ]
+        else:
+            special = guild.id if action == "pingeveryone" else -1
+            if special in roles:
+                roles.remove(special)
+            else:
+                roles.append(special)
+
+        async with self.bot.pool.acquire() as conn:
+            await conn.execute("UPDATE data SET pingrole=$1 WHERE guild=$2", roles[:10], guild.id)
+
+        await interaction.update(components=await self._ping_components(guild, roles[:10]))
 
 
 async def setup(bot: ModMail) -> None:

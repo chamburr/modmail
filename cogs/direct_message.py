@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 import logging
 import string
-import time
 
 import discord
 
@@ -13,8 +12,9 @@ from classes.bot import ModMail
 from classes.context import Context
 from classes.embed import Embed, ErrorEmbed
 from classes.guild import Guild
+from classes.interaction import Interaction
 from classes.message import Message
-from utils import tools
+from utils import components, tools
 from utils.converters import GuildConverter
 
 log = logging.getLogger(__name__)
@@ -182,7 +182,17 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
                     roles.append(f"<@&{role}>")
 
             try:
-                await channel.send(" ".join(roles), embed=embed)
+                await channel.send(
+                    " ".join(roles),
+                    embed=embed,
+                    components=[
+                        components.row(
+                            components.button("Close", "ticket:close", components.DANGER),
+                            components.button("Close Anonymously", "ticket:aclose"),
+                            components.button("Blacklist User", "ticket:blacklist"),
+                        )
+                    ],
+                )
             except discord.HTTPException:
                 await message.channel.send(
                     ErrorEmbed(
@@ -239,98 +249,71 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
             )
 
     @commands.Cog.listener()
-    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
-        if payload.user_id == self.bot.id:
-            return
-
-        if payload.member:
-            return
-
-        if payload.emoji.name in ["✅", "🔁", "❌"]:
-            menu, channel, msg = await tools.get_reaction_menu(self.bot, payload, "confirmation")
-            if menu is None:
+    async def on_component(self, interaction: Interaction) -> None:
+        if interaction.kind == "confirmation":
+            menu, channel, msg = await tools.get_menu(self.bot, interaction, "confirmation")
+            if not await tools.check_menu(interaction, menu):
                 return
 
-            guild = await self.bot.get_guild(menu["data"]["guild"])
+            await tools.delete_menu(self.bot, channel.id, msg.id)
+
             message = Message(state=self.bot.state, channel=channel, data=menu["data"]["msg"])
 
-            if payload.emoji.name == "✅":
-                await self.send_mail(message, guild)
+            if interaction.action in ["send", "disable"]:
+                await interaction.defer_update()
+
+                if interaction.action == "disable":
+                    async with self.bot.pool.acquire() as conn:
+                        await conn.execute(
+                            "INSERT INTO account VALUES ($1, $2, NULL) ON CONFLICT (identifier) "
+                            "DO UPDATE SET confirmation=$2",
+                            interaction.user_id,
+                            False,
+                        )
+
+                await self.send_mail(message, await self.bot.get_guild(menu["data"]["guild"]))
                 await msg.delete()
+
+                if interaction.action == "disable":
+                    await channel.send(
+                        Embed(
+                            "Confirmation messages are disabled. To send messages to another "
+                            "server, either use `/new <message>` or `/send <server ID> <message>`."
+                        )
+                    )
+            elif interaction.action == "switch":
+                await interaction.update(Embed("Loading servers..."), components=[])
+                self.bot.loop.create_task(tools.select_guild(self.bot, message, msg))
             else:
-                if payload.emoji.name == "🔁":
-                    await msg.edit(Embed("Loading servers..."))
-                    self.bot.loop.create_task(tools.select_guild(self.bot, message, msg))
-                elif payload.emoji.name == "❌":
-                    await msg.edit(ErrorEmbed("Request cancelled successfully."))
-
-                for reaction in ["✅", "🔁", "❌"]:
-                    await msg.remove_reaction(reaction, self.bot.user)
-
-            await self.bot.state.delete(f"reaction_menu:{channel.id}:{msg.id}")
-            await self.bot.state.srem(
-                "reaction_menu_keys",
-                f"reaction_menu:{channel.id}:{msg.id}",
-            )
-            return
-
-        numbers = ["1⃣", "2⃣", "3⃣", "4⃣", "5⃣", "6⃣", "7⃣", "8⃣", "9⃣", "🔟"]
-        arrows = ["◀️", "▶️"]
-        if payload.emoji.name in numbers + arrows:
-            menu, channel, msg = await tools.get_reaction_menu(self.bot, payload, "selection")
-            if menu is None:
+                await interaction.update(
+                    ErrorEmbed("Request cancelled successfully."), components=[]
+                )
+        elif interaction.kind == "selection":
+            menu, channel, msg = await tools.get_menu(self.bot, interaction, "selection")
+            if not await tools.check_menu(interaction, menu):
                 return
 
+            guilds = menu["data"]["guilds"]
             page = menu["data"]["page"]
-            all_pages = menu["data"]["all_pages"]
 
-            if payload.emoji.name not in arrows:
-                chosen = numbers.index(payload.emoji.name)
+            if interaction.action == "choose":
+                await interaction.defer_update()
+                await tools.delete_menu(self.bot, channel.id, msg.id)
                 await msg.delete()
 
-                fields = all_pages[page]["fields"]
-                if chosen > len(fields):
-                    return
-
-                guild = await self.bot.get_guild(fields[chosen]["value"].split()[-1])
                 message = Message(state=self.bot.state, channel=channel, data=menu["data"]["msg"])
-                await self.send_mail(message, guild)
-
-                await self.bot.state.delete(f"reaction_menu:{channel.id}:{msg.id}")
-                await self.bot.state.srem(
-                    "reaction_menu_keys",
-                    f"reaction_menu:{channel.id}:{msg.id}",
-                )
+                await self.send_mail(message, await self.bot.get_guild(int(interaction.values[0])))
                 return
 
-            if payload.emoji.name == "◀️" and page > 0:
+            if interaction.action == "prev" and page > 0:
                 page -= 1
-
-                new_page = Embed.from_dict(all_pages[page])
-                await msg.edit(new_page)
-
-                menu["data"]["page"] = page
-                menu["end"] = int(time.time()) + 180
-                await self.bot.state.set(f"reaction_menu:{channel.id}:{msg.id}", menu)
-
-                for reaction in numbers[: len(new_page.fields)]:
-                    await msg.add_reaction(reaction)
-
-            if payload.emoji.name == "▶️" and page < len(all_pages) - 1:
+            elif interaction.action == "next" and (page + 1) * 25 < len(guilds):
                 page += 1
 
-                new_page = Embed.from_dict(all_pages[page])
-                await msg.edit(new_page)
+            await interaction.update(components=tools.selection_components(guilds, page))
 
-                menu["data"]["page"] = page
-                menu["end"] = int(time.time()) + 180
-                await self.bot.state.set(f"reaction_menu:{channel.id}:{msg.id}", menu)
-
-                for reaction in numbers[len(new_page.fields) :]:
-                    try:
-                        await msg.remove_reaction(reaction, self.bot.user)
-                    except discord.NotFound:
-                        pass
+            menu["data"]["page"] = page
+            await tools.save_menu(self.bot, channel.id, msg.id, menu)
 
     @commands.Cog.listener()
     async def on_message(self, message: Message) -> None:
@@ -371,34 +354,31 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
         if guild and confirmation is True:
             embed = Embed(
                 "Confirmation",
-                f"You're sending this message to **{guild.name}** (ID: {guild.id}). React with ✅ "
-                "to confirm.\nWant to send to another server? React with 🔁.\nTo cancel this "
-                "request, react with ❌.",
+                f"You're sending this message to **{guild.name}** (ID: {guild.id}). Use the "
+                "buttons below to send it, choose another server, or cancel this request.",
             )
             embed.set_footer(
                 "Tip: You can disable confirmation messages with the "
                 f"{self.bot.config.DEFAULT_PREFIX}confirmation command."
             )
-            msg = await message.channel.send(embed)
-
-            await msg.add_reaction("✅")
-            await msg.add_reaction("🔁")
-            await msg.add_reaction("❌")
-
-            await self.bot.state.set(
-                f"reaction_menu:{msg.channel.id}:{msg.id}",
-                {
-                    "kind": "confirmation",
-                    "end": int(time.time()) + 180,
-                    "data": {
-                        "guild": guild.id,
-                        "msg": message._data,
-                    },
-                },
+            msg = await message.channel.send(
+                embed,
+                components=[
+                    components.row(
+                        components.button("Send", "confirmation:send", components.SUCCESS),
+                        components.button("Another Server", "confirmation:switch"),
+                        components.button("Cancel", "confirmation:cancel", components.DANGER),
+                        components.button("Send and Don't Ask Again", "confirmation:disable"),
+                    )
+                ],
             )
-            await self.bot.state.sadd(
-                "reaction_menu_keys",
-                f"reaction_menu:{msg.channel.id}:{msg.id}",
+
+            await tools.create_menu(
+                self.bot,
+                msg,
+                "confirmation",
+                {"guild": guild.id, "msg": message._data},
+                message.author.id,
             )
         elif guild:
             await self.send_mail(message, guild)
@@ -412,6 +392,7 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
         "disabled.",
         usage="new <message>",
         aliases=["create", "switch", "change"],
+        extras={"options": {"message": {"description": "The message to send."}}},
     )
     async def new(self, ctx: Context, *, message: str) -> None:
         ctx.message.content = message
@@ -422,7 +403,14 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
 
     @commands.dm_only()
     @commands.command(
-        description="Shortcut to send message to a server.", usage="send <server ID> <message>"
+        description="Shortcut to send message to a server.",
+        usage="send <server ID> <message>",
+        extras={
+            "options": {
+                "guild": {"description": "The server to send to.", "autocomplete": "server"},
+                "message": {"description": "The message to send."},
+            }
+        },
     )
     async def send(self, ctx: Context, guild: GuildConverter, *, message: str) -> None:
         ctx.message.content = message

@@ -21,6 +21,7 @@ from conftest import (
     TICKET_CH,
     USER_ID,
     USERS,
+    custom_ids,
     field,
     http_error,
 )
@@ -81,11 +82,16 @@ async def test_first_dm_shows_server_selection(h: Any) -> None:
     assert h.http.sent(DM_CH)[0].embed["description"] == "Loading servers..."
     menu_id = h.last_message_id(DM_CH)
 
-    embed = h.http.edits(DM_CH)[0].embed
-    assert embed["title"] == "Select Server"
-    assert [x["name"] for x in embed["fields"]] == ["1: Test Server", "2: Other Server"]
-    assert embed["fields"][0]["value"] == f"Create a new ticket.\nServer ID: {GUILD_ID}"
-    assert h.http.reactions(DM_CH) == ["1⃣", "2⃣"]
+    edit = h.http.edits(DM_CH)[0]
+    assert edit.embed["title"] == "Select Server"
+    select = edit.body["components"][0]["components"][0]
+    assert select["type"] == 3
+    assert select["custom_id"] == "selection:choose"
+    assert [x["label"] for x in select["options"]] == ["Test Server", "Other Server"]
+    assert select["options"][0]["value"] == str(GUILD_ID)
+    assert select["options"][0]["description"] == "Create a new ticket."
+    assert len(edit.body["components"]) == 1
+    assert h.http.reactions(DM_CH) == []
 
     menu = h.menu(DM_CH, menu_id)
     assert menu["kind"] == "selection"
@@ -99,8 +105,8 @@ async def test_server_selection_marks_existing_ticket(h: Any) -> None:
     h.redis.put_json(f"user_guilds:{USER_ID}", [str(GUILD_ID)])
     await h.dm_message("hello again")
 
-    embed = h.http.edits(DM_CH)[0].embed
-    assert embed["fields"][0]["value"] == f"Existing ticket.\nServer ID: {GUILD_ID}"
+    select = h.http.edits(DM_CH)[0].body["components"][0]["components"][0]
+    assert select["options"][0]["description"] == "Existing ticket."
 
 
 async def test_selecting_a_server_creates_the_ticket(h: Any) -> None:
@@ -111,11 +117,14 @@ async def test_selecting_a_server_creates_the_ticket(h: Any) -> None:
     menu_id = h.last_message_id(DM_CH)
     h.http.calls.clear()
 
-    await h.react("1⃣", menu_id, DM_CH)
+    data = await h.component(
+        "selection:choose", menu_id, DM_CH, user=USER_ID, guild=None, values=[str(GUILD_ID)]
+    )
 
+    assert h.callbacks(data)[0].body == {"type": 6}
     assert h.http.find("DELETE", rf"^/channels/{DM_CH}/messages/{menu_id}$")
     assert h.menu(DM_CH, menu_id) is None
-    assert h.redis.members("reaction_menu_keys") == set()
+    assert h.redis.members("menu_keys") == set()
 
     created = h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")
     assert len(created) == 1
@@ -133,6 +142,7 @@ async def test_selecting_a_server_creates_the_ticket(h: Any) -> None:
     opened, received = h.http.sent(ticket)
     assert opened.content == f"@everyone @here <@&{PING_ROLE}>"
     assert opened.embed["title"] == "New Ticket"
+    assert custom_ids(opened) == ["ticket:close", "ticket:aclose", "ticket:blacklist"]
     assert "`=close [reason]`" in opened.embed["description"]
     assert field(opened.embed, "User") == f"<@{USER_ID}> ({USER_ID})"
     assert field(opened.embed, "Roles") == "*None*"
@@ -155,8 +165,9 @@ async def test_unverified_user_is_asked_to_log_in(h: Any) -> None:
     h.setup_guild()
     await h.dm_message("I need help")
 
-    embed = h.http.edits(DM_CH)[0].embed
-    assert f"{BASE_URI}/login?redirect=/authorized" in embed["description"]
+    edit = h.http.edits(DM_CH)[0]
+    assert "Please verify using the button below." in edit.embed["description"]
+    assert custom_ids(edit) == [f"{BASE_URI}/login?redirect=/authorized"]
     pending = h.redis.get_json(f"user_select:{USER_ID}")
     assert pending["message"]["content"] == "I need help"
     assert int(pending["msg"]["id"]) == h.last_message_id(DM_CH)
@@ -172,9 +183,10 @@ async def test_server_list_fetched_with_oauth_token(h: Any) -> None:
     for _, kwargs in h.session.gets:
         assert kwargs["headers"]["Authorization"] == "Bearer access-token"
     assert h.redis.get_json(f"user_guilds:{USER_ID}") == [str(GUILD_ID), "5"]
-    embed = h.http.edits(DM_CH)[0].embed
-    assert embed["title"] == "Select Server"
-    assert [x["name"] for x in embed["fields"]] == ["1: Test Server"]
+    edit = h.http.edits(DM_CH)[0]
+    assert edit.embed["title"] == "Select Server"
+    select = edit.body["components"][0]["components"][0]
+    assert [x["label"] for x in select["options"]] == ["Test Server"]
 
 
 async def test_no_shared_server(h: Any) -> None:
@@ -194,7 +206,12 @@ async def test_returning_user_gets_confirmation(h: Any) -> None:
     assert sent[0].embed["title"] == "Confirmation"
     assert f"**Test Server** (ID: {GUILD_ID})" in sent[0].embed["description"]
     assert "=confirmation" in sent[0].embed["footer"]["text"]
-    assert h.http.reactions(DM_CH) == ["✅", "🔁", "❌"]
+    assert custom_ids(sent[0]) == [
+        "confirmation:send",
+        "confirmation:switch",
+        "confirmation:cancel",
+        "confirmation:disable",
+    ]
 
     menu = h.menu(DM_CH, h.last_message_id(DM_CH))
     assert menu["kind"] == "confirmation"
@@ -211,7 +228,7 @@ async def test_confirming_sends_the_message(h: Any) -> None:
     menu_id = h.last_message_id(DM_CH)
     h.http.calls.clear()
 
-    await h.react("✅", menu_id, DM_CH)
+    await h.component("confirmation:send", menu_id, DM_CH, user=USER_ID, guild=None)
 
     assert not h.http.find("POST", "/guilds/")
     assert h.http.sent(TICKET_CH)[0].embed["description"] == "me again"
@@ -227,12 +244,30 @@ async def test_cancelling_confirmation(h: Any) -> None:
     menu_id = h.last_message_id(DM_CH)
     h.http.calls.clear()
 
-    await h.react("❌", menu_id, DM_CH)
+    data = await h.component("confirmation:cancel", menu_id, DM_CH, user=USER_ID, guild=None)
 
-    assert h.http.edits(DM_CH)[0].embed["description"] == "Request cancelled successfully."
-    assert len(h.http.find("DELETE", "/reactions/")) == 3
+    response = h.callbacks(data)[0].body
+    assert response["type"] == 7
+    assert response["data"]["embeds"][0]["description"] == "Request cancelled successfully."
+    assert response["data"]["components"] == []
     assert h.menu(DM_CH, menu_id) is None
     assert not h.http.sent()
+
+
+async def test_confirming_and_disabling_confirmation(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    previous_conversation(h)
+    await h.dm_message("me again")
+    menu_id = h.last_message_id(DM_CH)
+    h.http.calls.clear()
+
+    await h.component("confirmation:disable", menu_id, DM_CH, user=USER_ID, guild=None)
+
+    assert h.db.account[USER_ID]["confirmation"] is False
+    assert h.http.sent(TICKET_CH)[0].embed["description"] == "me again"
+    assert h.find_embed(contains="Confirmation messages are disabled.", channel=DM_CH)
+    assert h.http.find("DELETE", rf"^/channels/{DM_CH}/messages/{menu_id}$")
 
 
 async def test_switching_server_from_confirmation(h: Any) -> None:
@@ -243,25 +278,29 @@ async def test_switching_server_from_confirmation(h: Any) -> None:
     menu_id = h.last_message_id(DM_CH)
     h.http.calls.clear()
 
-    await h.react("🔁", menu_id, DM_CH)
+    data = await h.component("confirmation:switch", menu_id, DM_CH, user=USER_ID, guild=None)
 
-    descriptions = [x.embed.get("title") or x.embed["description"] for x in h.http.edits(DM_CH)]
-    assert descriptions == ["Loading servers...", "Select Server"]
+    response = h.callbacks(data)[0].body
+    assert response["data"]["embeds"][0]["description"] == "Loading servers..."
+    assert response["data"]["components"] == []
+    assert [x.embed["title"] for x in h.http.edits(DM_CH)] == ["Select Server"]
     assert h.menu(DM_CH, menu_id) is None or h.menu(DM_CH, menu_id)["kind"] == "selection"
 
 
-async def test_confirmation_ignores_other_reactions_and_the_bot(h: Any) -> None:
+async def test_confirmation_rejects_unknown_menus(h: Any) -> None:
     h.setup_guild()
     previous_conversation(h)
     await h.dm_message("me again")
     menu_id = h.last_message_id(DM_CH)
     h.http.calls.clear()
 
-    await h.react("✅", menu_id, DM_CH, user=BOT_ID)
-    await h.react("👍", menu_id, DM_CH)
-    await h.react("✅", 12345, DM_CH)
+    data = await h.component("confirmation:send", 12345, DM_CH, user=USER_ID, guild=None)
 
-    assert h.http.calls == []
+    response = h.callbacks(data)[0].body
+    assert response["type"] == 4
+    assert response["data"]["flags"] == 64
+    assert response["data"]["embeds"][0]["description"] == "This menu has expired."
+    assert len(h.http.calls) == 1
     assert h.menu(DM_CH, menu_id)["kind"] == "confirmation"
 
 
@@ -500,7 +539,9 @@ async def test_new_command(h: Any) -> None:
     assert h.menu(DM_CH, menu_id)["data"]["msg"]["content"] == "a fresh question"
 
     h.http.calls.clear()
-    await h.react("1⃣", menu_id, DM_CH)
+    await h.component(
+        "selection:choose", menu_id, DM_CH, user=USER_ID, guild=None, values=[str(GUILD_ID)]
+    )
     assert h.find_embed(title="Message Received")["description"] == "a fresh question"
 
 
@@ -825,6 +866,9 @@ async def test_closeall(h: Any) -> None:
         topic=f"ModMail Channel {OWNER_ID} 1000000000000000041 (Please do not change this)",
     )
     await h.guild_message("=closeall spring clean", author=MOD_ID)
+    assert h.find_embed(title="Confirmation", channel=GENERAL_CH)
+    assert not h.http.find("DELETE", rf"^/channels/{TICKET_CH}$")
+    await h.confirm(user=MOD_ID)
 
     assert h.http.find("DELETE", rf"^/channels/{TICKET_CH}$")
     assert h.http.find("DELETE", rf"^/channels/{second}$")
@@ -832,13 +876,14 @@ async def test_closeall(h: Any) -> None:
     assert h.http.sent(DM_CH)[0].embed["description"] == "spring clean"
     assert h.http.sent(1000000000000000041)[0].embed["title"] == "Ticket Closed"
     assert len(h.http.sent(LOG_CH)) == 2
-    assert h.find_embed(contains="All tickets are successfully closed.", channel=GENERAL_CH)
+    assert h.find_embed(contains="All tickets are successfully closed.")
 
 
 async def test_acloseall(h: Any) -> None:
     h.setup_guild()
     h.add_ticket()
     await h.guild_message("=acloseall", author=MOD_ID)
+    await h.confirm(user=MOD_ID)
 
     assert "author" not in h.http.sent(DM_CH)[0].embed
     assert h.find_embed(contains="All tickets are successfully closed anonymously.")
@@ -878,6 +923,8 @@ async def test_blacklist_by_argument(h: Any) -> None:
     assert h.db.data[GUILD_ID]["blacklist"] == [OWNER_ID]
 
     await h.guild_message("=blacklistclear", author=MOD_ID)
+    assert h.db.data[GUILD_ID]["blacklist"] == [OWNER_ID]
+    await h.confirm(user=MOD_ID)
     assert h.db.data[GUILD_ID]["blacklist"] == []
     assert h.find_embed(contains="The blacklist is cleared successfully.")
 
@@ -908,6 +955,6 @@ async def test_viewblacklist(h: Any) -> None:
     h.http.calls.clear()
     h.db.set_data(GUILD_ID, blacklist=list(range(100, 130)))
     await h.guild_message("=viewblacklist", author=MOD_ID)
-    assert len(h.http.reactions(GENERAL_CH)) == 5
+    assert len(custom_ids(h.http.sent(GENERAL_CH)[0])) == 5
     menu = h.menu(GENERAL_CH, h.last_message_id(GENERAL_CH))
     assert len(menu["data"]["all_pages"]) == 2
