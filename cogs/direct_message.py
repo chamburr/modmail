@@ -19,18 +19,20 @@ from utils.converters import GuildConverter
 
 log = logging.getLogger(__name__)
 
+ATTACHMENT_LIMIT = 10 * 1024 * 1024
+
 
 class DirectMessageEvents(commands.Cog, name="Direct Message"):
     def __init__(self, bot: ModMail) -> None:
         self.bot = bot
         self.guild = None
 
-    async def send_mail(self, message: Message, guild: Guild | None) -> None:
+    async def send_mail(self, message: Message, guild: Guild | None) -> bool:
         self.bot.prom.tickets_message.inc({})
 
         if not guild:
             await message.channel.send(ErrorEmbed("The server was not found."))
-            return
+            return False
 
         try:
             member = await guild.fetch_member(message.author.id)
@@ -38,7 +40,7 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
             await message.channel.send(
                 ErrorEmbed("You are not in that server, and the message is not sent.")
             )
-            return
+            return False
 
         data = await tools.get_data(self.bot, guild.id)
 
@@ -49,13 +51,13 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
                     "A ModMail category is not found. The bot is not set up properly in the server."
                 )
             )
-            return
+            return False
 
         if message.author.id in data[9]:
             await message.channel.send(
                 ErrorEmbed("That server has blacklisted you from sending a message there.")
             )
-            return
+            return False
 
         channel = None
         for text_channel in await guild.text_channels():
@@ -74,7 +76,7 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
                     f"{guild.name} | {guild.id}", (guild.icon.url if guild.icon else None)
                 )
                 await message.channel.send(embed)
-                return
+                return False
 
             self.bot.prom.tickets.inc({})
 
@@ -111,7 +113,7 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
                             "try again later."
                         )
                     )
-                    return
+                    return False
                 else:
                     await message.channel.send(
                         ErrorEmbed(
@@ -119,7 +121,7 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
                             f"server with the following information: {e.text} ({e.code})."
                         )
                     )
-                    return
+                    return False
 
             log_channel = await guild.get_channel(data[4])
             if log_channel:
@@ -199,7 +201,7 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
                         "The bot is missing permissions. Please contact an admin on the server."
                     )
                 )
-                return
+                return False
 
             if data[5]:
                 embed = Embed(
@@ -247,10 +249,141 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
             await message.channel.send(
                 ErrorEmbed("The bot is missing permissions. Please contact an admin on the server.")
             )
+            return False
+
+        return True
+
+    async def _panel_error(self, interaction: Interaction) -> ErrorEmbed | None:
+        guild = await self.bot.get_guild(interaction.guild_id) if interaction.guild_id else None
+        if not guild:
+            return ErrorEmbed("The server was not found.")
+
+        for text_channel in await guild.text_channels():
+            if tools.is_modmail_channel(text_channel, interaction.user_id):
+                return ErrorEmbed(
+                    "You already have an open ticket in this server. Send me a direct message to "
+                    "continue the conversation."
+                )
+
+        data = await tools.get_data(self.bot, guild.id)
+
+        if not await guild.get_channel(data[2]):
+            return ErrorEmbed(
+                "A ModMail category is not found. The bot is not set up properly in the server."
+            )
+
+        if interaction.user_id in data[9]:
+            return ErrorEmbed("This server has blacklisted you from creating a ticket.")
+
+        if data[12] is not None:
+            return ErrorEmbed(
+                "Ticket Creation Disabled", data[12] if data[12] else "No reason was provided."
+            )
+
+        return None
+
+    async def _create_panel_ticket(self, interaction: Interaction) -> None:
+        await interaction.defer(ephemeral=True)
+
+        error = await self._panel_error(interaction)
+        if error:
+            await interaction.edit(error)
+            return
+
+        if any(x.get("size", 0) > ATTACHMENT_LIMIT for x in interaction.attachments):
+            await interaction.edit(
+                ErrorEmbed("Each attachment can be at most 10 MB. Please try again.")
+            )
+            return
+
+        guild = await self.bot.get_guild(interaction.guild_id)
+
+        try:
+            channel = tools.create_fake_channel(
+                self.bot, (await self.bot.http.start_private_message(interaction.user_id))["id"]
+            )
+            await channel.send(
+                Embed(
+                    f"You are creating a ticket in **{guild.name}**. Replies from the staff will "
+                    "be sent here, and you can send a message here to reply."
+                )
+            )
+        except discord.HTTPException:
+            await interaction.edit(
+                ErrorEmbed(
+                    "I could not send you a direct message. Please allow direct messages from "
+                    "members of this server and try again."
+                )
+            )
+            return
+
+        message = Message(
+            state=self.bot.state,
+            channel=channel,
+            data={
+                "id": interaction.id,
+                "channel_id": channel.id,
+                "author": interaction.user,
+                "content": interaction.fields.get("message", ""),
+                "attachments": interaction.attachments,
+                "embeds": [],
+                "edited_timestamp": None,
+                "type": 0,
+                "pinned": False,
+                "mention_everyone": False,
+                "tts": False,
+            },
+        )
+
+        if await self.send_mail(message, guild):
+            await interaction.edit(
+                Embed(
+                    "Your ticket has been created. Check your direct messages to continue the "
+                    "conversation."
+                )
+            )
+        else:
+            await interaction.edit(
+                ErrorEmbed(
+                    "Your ticket could not be created. Check your direct messages for more "
+                    "information."
+                )
+            )
+
+    @commands.Cog.listener()
+    async def on_modal_submit(self, interaction: Interaction) -> None:
+        if interaction.kind == "panel":
+            await self._create_panel_ticket(interaction)
 
     @commands.Cog.listener()
     async def on_component(self, interaction: Interaction) -> None:
-        if interaction.kind == "confirmation":
+        if interaction.kind == "panel":
+            error = await self._panel_error(interaction)
+            if error:
+                await interaction.reply(error)
+                return
+
+            await interaction.open_modal(
+                components.modal(
+                    "panel:create",
+                    "Create Ticket",
+                    components.text_input(
+                        "message",
+                        "Message",
+                        components.PARAGRAPH,
+                        max_length=4000,
+                        placeholder="How can we help you?",
+                    ),
+                    components.label(
+                        "Attachments",
+                        components.file_upload(
+                            "attachments", min_values=0, max_values=10, required=False
+                        ),
+                        "Optional. Up to 10 files, each at most 10 MB.",
+                    ),
+                )
+            )
+        elif interaction.kind == "confirmation":
             menu, channel, msg = await tools.get_menu(self.bot, interaction, "confirmation")
             if not await tools.check_menu(interaction, menu):
                 return
