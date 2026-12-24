@@ -126,8 +126,8 @@ class Admin(commands.Cog):
         await channel.send(content, allowed_mentions=discord.AllowedMentions(everyone=False))
 
     @checks.is_admin()
-    @commands.command(description="Get the latest bot logs.", usage="logs [lines]")
-    async def logs(self, ctx, lines: int = 50):
+    @commands.command(description="Get the latest bot logs.", usage="console [lines]")
+    async def console(self, ctx, lines: int = 50):
         if lines < 1 or lines > 1000:
             await ctx.send(ErrorEmbed("The number of lines must be between 1 and 1000."))
             return
