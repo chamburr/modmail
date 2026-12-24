@@ -715,9 +715,7 @@ class Configuration(commands.Cog):
                 "server.",
             ),
             components=[
-                components.row(
-                    components.button("Create Ticket", "panel:open", components.PRIMARY)
-                )
+                components.row(components.button("Create Ticket", "panel:open", components.PRIMARY))
             ],
         )
 

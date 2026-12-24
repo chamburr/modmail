@@ -6,8 +6,7 @@ created or closed.
 # Advanced Logging
 
 This includes all messages sent through ModMail. It's your choice whether to view on the website or
-download a text file! Logs on the website are only visible to your administrators and access
-roles.
+download a text file! Logs on the website are only visible to your administrators and access roles.
 
 # Snippets
 
