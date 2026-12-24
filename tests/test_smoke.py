@@ -20,17 +20,17 @@ EXPECTED_COGS = {
 }
 
 EXPECTED_COMMANDS = {
-    "accessrole", "aclose", "acloseall", "aiprompt", "aireply", "anonymous", "areply", "asnippet",
+    "accessrole", "aclose", "aiprompt", "aireply", "anonymous", "areply", "asnippet",
     "banserver", "banuser", "bash", "blacklist", "blacklistclear", "blocktimeout", "category",
     "close", "closeall",
     "closingmessage", "commandonly", "confirmation", "console", "createinvite", "echo", "eval",
     "givepremium", "greetingmessage", "help", "invite", "invoke", "logging", "loggingplus", "new",
     "panel", "partners", "permissions", "ping", "pingrole", "prefix", "premium", "premiumassign",
     "premiumremove", "premiumstatus", "reply", "restart", "send", "serverinfo", "setup",
-    "sharedservers", "snippet", "snippetadd", "snippetclear", "snippetedit", "snippetremove",
-    "source", "sql", "stats", "support", "toggle", "transferpremium", "unbanserver", "unbanuser",
-    "userinfo", "viewblacklist", "viewconfig", "viewpremium", "viewsnippet", "website", "whitelist",
-    "wipepremium",
+    "sharedservers", "silentclose", "snippet", "snippetadd", "snippetclear", "snippetedit",
+    "snippetremove", "source", "sql", "stats", "support", "toggle", "transferpremium",
+    "unbanserver", "unbanuser", "userinfo", "viewblacklist", "viewconfig", "viewpremium",
+    "viewsnippet", "website", "whitelist", "wipepremium",
 }  # fmt: skip
 
 
