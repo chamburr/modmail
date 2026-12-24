@@ -1,4 +1,6 @@
+import io
 import logging
+import os
 import typing
 
 from datetime import timezone
@@ -122,6 +124,42 @@ class Admin(commands.Cog):
         channel = channel or ctx.channel
         await ctx.message.delete()
         await channel.send(content, allowed_mentions=discord.AllowedMentions(everyone=False))
+
+    @checks.is_admin()
+    @commands.command(description="Get the latest bot logs.", usage="logs [lines]")
+    async def logs(self, ctx, lines: int = 50):
+        if lines < 1 or lines > 1000:
+            await ctx.send(ErrorEmbed("The number of lines must be between 1 and 1000."))
+            return
+
+        if not os.path.isfile("logs/main.log"):
+            await ctx.send(ErrorEmbed("No logs were found."))
+            return
+
+        with open("logs/main.log", "rb") as file:
+            start = max(file.seek(0, os.SEEK_END) - lines * 1000, 0)
+            file.seek(start)
+            content = file.read().decode("utf-8", "replace").splitlines()
+
+        if start > 0:
+            content = content[1:]
+
+        content = content[-lines:]
+
+        if not content:
+            await ctx.send(ErrorEmbed("No logs were found."))
+            return
+
+        text = "\n".join(content)
+
+        if len(text) <= 4000:
+            await ctx.send(Embed(f"```\n{text}\n```"))
+            return
+
+        await ctx.send(
+            Embed(f"Here are the last {len(content)} lines of the logs."),
+            file=discord.File(io.BytesIO(text.encode()), "modmail_logs.txt"),
+        )
 
     @checks.is_admin()
     @commands.command(description="Restart all clusters.", usage="restart")

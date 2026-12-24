@@ -17,7 +17,8 @@ start() {
         sleep 1;
     done
 
-    python3 -u main.py
+    set -o pipefail
+    python3 -u main.py 2>&1 | tee -a logs/main.log
 }
 
 start
