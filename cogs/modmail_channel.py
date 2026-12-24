@@ -72,6 +72,10 @@ class ModMailEvents(commands.Cog):
             )
             return
 
+        if tools.attachments_too_large(message):
+            await message.channel.send(ErrorEmbed(tools.ATTACHMENT_ERROR))
+            return
+
         try:
             member = await message.guild.fetch_member(user.id)
         except discord.NotFound:
@@ -112,6 +116,12 @@ class ModMailEvents(commands.Cog):
                     "The message could not be sent. The user might have disabled Direct Messages."
                 )
             )
+            return
+        except discord.HTTPException as e:
+            if not tools.is_too_large(e):
+                raise
+
+            await message.channel.send(ErrorEmbed(tools.UPLOAD_ERROR))
             return
 
         embed.title = "Message Sent"

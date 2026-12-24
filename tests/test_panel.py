@@ -263,9 +263,9 @@ async def test_form_rejects_oversized_attachments(h: Any) -> None:
         "panel:create",
         {"message": "big one"},
         user=USER_ID,
-        attachments={"video.mp4": 10 * 1024 * 1024 + 1},
+        attachments={"video.mp4": 20 * 1024 * 1024 + 1},
     )
 
-    assert "at most 10 MB" in followup(h)["description"]
+    assert "at most 20 MB" in followup(h)["description"]
     assert not h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")
     assert not h.http.sent()
