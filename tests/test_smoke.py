@@ -24,7 +24,7 @@ EXPECTED_COMMANDS = {
     "banserver", "banuser", "bash", "blacklist", "blacklistclear", "category", "close", "closeall",
     "closingmessage", "commandonly", "confirmation", "console", "createinvite", "echo", "eval",
     "givepremium", "greetingmessage", "help", "invite", "invoke", "logging", "loggingplus", "new",
-    "partners", "permissions", "ping", "pingrole", "prefix", "premium", "premiumassign",
+    "panel", "partners", "permissions", "ping", "pingrole", "prefix", "premium", "premiumassign",
     "premiumremove", "premiumstatus", "reply", "restart", "send", "serverinfo", "setup",
     "sharedservers", "snippet", "snippetadd", "snippetclear", "snippetedit", "snippetremove",
     "source", "sql", "stats", "support", "toggle", "transferpremium", "unbanserver", "unbanuser",
@@ -79,7 +79,7 @@ async def test_slash_commands_are_registered_only_when_changed(h: Any) -> None:
 
     assert await h.bot.sync_slash_commands() is True
     assert len(h.http.find("PUT", registrations)) == 1
-    assert len(h.http.find("PUT", registrations)[0].body) == 41
+    assert len(h.http.find("PUT", registrations)[0].body) == 42
 
     assert await h.bot.sync_slash_commands() is False
     assert len(h.http.find("PUT", registrations)) == 1

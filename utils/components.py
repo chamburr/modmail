@@ -138,9 +138,29 @@ def text_input(
     return component
 
 
+def file_upload(
+    custom_id: str, min_values: int = 1, max_values: int = 1, required: bool = True
+) -> dict[str, Any]:
+    return {
+        "type": 19,
+        "custom_id": custom_id,
+        "min_values": min_values,
+        "max_values": max_values,
+        "required": required,
+    }
+
+
+def label(text: str, component: dict[str, Any], description: str | None = None) -> dict[str, Any]:
+    result = {"type": 18, "label": text[:45], "component": component}
+    if description:
+        result["description"] = description[:100]
+
+    return result
+
+
 def modal(custom_id: str, title: str, *inputs: dict[str, Any]) -> dict[str, Any]:
     return {
         "custom_id": custom_id,
         "title": title[:45],
-        "components": [row(x) for x in inputs],
+        "components": [x if x["type"] == 18 else row(x) for x in inputs],
     }
