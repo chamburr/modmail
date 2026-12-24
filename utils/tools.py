@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import typing
@@ -15,12 +16,20 @@ from discord.user import User
 from classes.channel import DMChannel, TextChannel
 from classes.embed import Embed, ErrorEmbed
 from classes.message import Message
-from utils.converters import CategoryConverter
+from utils import components
+from utils.converters import (
+    CategoryConverter,
+    ChannelConverter,
+    MemberConverter,
+    RoleConverter,
+    UserConverter,
+)
 
 if TYPE_CHECKING:
     from classes.bot import ModMail
     from classes.context import Context
     from classes.guild import Guild
+    from classes.interaction import Interaction
 
 log = logging.getLogger(__name__)
 
@@ -84,6 +93,10 @@ def get_slash_command(bot: ModMail, name: str) -> commands.Command | None:
     return None
 
 
+def is_ephemeral(command: commands.Command) -> bool:
+    return command.extras.get("ephemeral", command.cog_name == "Configuration")
+
+
 def format_usage(prefix: str, command: commands.Command) -> str:
     lines = [x.strip() for x in command.usage.split("\n")]
     if prefix == "/":
@@ -95,25 +108,136 @@ def format_usage(prefix: str, command: commands.Command) -> str:
     return "\n".join([prefix + x for x in lines])
 
 
+def _option_type(annotation: Any) -> int:
+    greedy = isinstance(annotation, commands.Greedy)
+    if greedy:
+        annotation = annotation.converter
+
+    candidates = [x for x in typing.get_args(annotation) if x is not type(None)] or [annotation]
+
+    for candidate in candidates:
+        if not isinstance(candidate, type):
+            continue
+
+        if issubclass(candidate, (MemberConverter, UserConverter)):
+            return 6
+        elif greedy:
+            continue
+        elif issubclass(candidate, ChannelConverter):
+            return 7
+        elif issubclass(candidate, RoleConverter):
+            return 8
+        elif candidate is bool:
+            return 5
+
+    return 3
+
+
+def option_metadata(command: commands.Command, name: str) -> dict[str, Any]:
+    return command.extras.get("options", {}).get(name, {})
+
+
 def _slash_options(command: commands.Command) -> list[dict[str, Any]]:
     options = []
     for param in command.clean_params.values():
+        if option_metadata(command, param.name).get("hidden"):
+            continue
+
         option = {
-            "type": 3,
+            "type": _option_type(param.annotation),
             "name": param.name.lower(),
             "description": f"The {param.name}.",
             "required": _slash_param_required(param),
         }
-
         if CategoryConverter in (param.annotation, *typing.get_args(param.annotation)):
             option["type"] = 7
             option["channel_types"] = [4]
+        elif option["type"] == 7:
+            option["channel_types"] = [0, 5]
+
+        option.update(option_metadata(command, param.name))
+        if "autocomplete" in option:
+            option["autocomplete"] = True
 
         options.append(option)
 
     options.sort(key=lambda option: not option["required"])
 
     return options
+
+
+def quote_argument(value: str) -> str:
+    return '"' + value.replace('"', '\\"') + '"'
+
+
+def build_arguments(command: commands.Command, values: dict[str, str]) -> str:
+    args = ""
+    for param in command.clean_params.values():
+        value = values.get(param.name.lower())
+        if value is None or value == "":
+            continue
+
+        if param.kind is param.KEYWORD_ONLY or isinstance(param.annotation, commands.Greedy):
+            args += f" {value}"
+        else:
+            args += f" {quote_argument(value)}"
+
+    return args
+
+
+async def autocomplete(
+    bot: ModMail, source: str, data: dict[str, Any], value: str
+) -> list[dict[str, str]]:
+    guild_id = int(data["guild_id"]) if data.get("guild_id") else None
+    user = data["member"]["user"] if data.get("member") else data["user"]
+    choices: list[tuple[str, str]] = []
+
+    if source == "command":
+        for command in bot.commands:
+            if command.cog_name not in ["Admin", "Owner"]:
+                choices.append((slash_name(command), slash_name(command)))
+    elif source == "snippet" and guild_id:
+        async with bot.pool.acquire() as conn:
+            res = await conn.fetch("SELECT name, content FROM snippet WHERE guild=$1", guild_id)
+
+        choices = [(x[0], x[0]) for x in res]
+    elif source == "blacklist" and guild_id:
+        for identifier in (await get_data(bot, guild_id))[9]:
+            cached = await bot.get_user(identifier)
+            name = f"{cached.name} ({identifier})" if cached else str(identifier)
+            choices.append((name, str(identifier)))
+    elif source in ["premium", "server"]:
+        guilds: list[int] = []
+
+        if source == "premium":
+            async with bot.pool.acquire() as conn:
+                res = await conn.fetchrow(
+                    "SELECT guild FROM premium WHERE identifier=$1", int(user["id"])
+                )
+
+            guilds = list(res[0]) if res and res[0] else []
+        else:
+            try:
+                guilds = (
+                    await asyncio.wait_for(
+                        get_user_guilds(bot, create_fake_user(user["id"])), timeout=2
+                    )
+                    or []
+                )
+            except (asyncio.TimeoutError, discord.HTTPException):
+                guilds = []
+
+        for identifier in guilds:
+            guild = await bot.get_guild(identifier)
+            if guild:
+                choices.append((guild.name, str(identifier)))
+            elif source == "premium":
+                choices.append((f"Unknown server ({identifier})", str(identifier)))
+
+    value = value.strip().lower()
+    choices = [x for x in sorted(choices) if value in x[0].lower()]
+
+    return [{"name": name[:100], "value": value} for name, value in choices[:25]]
 
 
 def _slash_description(command: commands.Command) -> str:
@@ -189,6 +313,65 @@ def build_slash_commands(bot: ModMail, restricted: bool = False) -> list[dict[st
     return payload
 
 
+async def create_menu(
+    bot: ModMail, msg: discord.Message, kind: str, data: dict[str, Any], user: int | None = None
+) -> None:
+    key = f"menu:{msg.channel.id}:{msg.id}"
+    await bot.state.set(
+        key, {"kind": kind, "end": int(time.time()) + 180, "user": user, "data": data}
+    )
+    await bot.state.sadd("menu_keys", key)
+
+
+async def get_menu(
+    bot: ModMail, interaction: Interaction, kind: str
+) -> tuple[dict[str, Any], DMChannel, Message] | tuple[None, None, None]:
+    menu = await bot.state.get(f"menu:{interaction.channel_id}:{interaction.message_id}")
+    if menu and menu["kind"] == kind:
+        channel = create_fake_channel(bot, interaction.channel_id)
+        message = create_fake_message(bot, channel, interaction.message_id)
+
+        return menu, channel, message
+
+    return None, None, None
+
+
+async def check_menu(interaction: Interaction, menu: dict[str, Any] | None) -> bool:
+    if menu is None:
+        await interaction.reply(ErrorEmbed("This menu has expired."))
+        return False
+
+    if menu.get("user") and menu["user"] != interaction.user_id:
+        await interaction.reply(
+            ErrorEmbed("This menu can only be used by the person who opened it.")
+        )
+        return False
+
+    return True
+
+
+async def save_menu(bot: ModMail, channel_id: int, message_id: int, menu: dict[str, Any]) -> None:
+    menu["end"] = int(time.time()) + 180
+    await bot.state.set(f"menu:{channel_id}:{message_id}", menu)
+
+
+async def delete_menu(bot: ModMail, channel_id: int, message_id: int) -> None:
+    await bot.state.delete(f"menu:{channel_id}:{message_id}")
+    await bot.state.srem("menu_keys", f"menu:{channel_id}:{message_id}")
+
+
+def paginator_components(page: int, total: int) -> list[dict[str, Any]]:
+    return [
+        components.row(
+            components.button("First", "paginator:first", disabled=page == 0),
+            components.button("Previous", "paginator:prev", disabled=page == 0),
+            components.button(f"Page {page + 1}/{total}", "paginator:page", disabled=True),
+            components.button("Next", "paginator:next", disabled=page == total - 1),
+            components.button("Last", "paginator:last", disabled=page == total - 1),
+        )
+    ]
+
+
 async def create_paginator(bot: ModMail, ctx: Context, pages: list[Embed]) -> None:
     if len(pages) == 1:
         embed = pages[0]
@@ -196,36 +379,67 @@ async def create_paginator(bot: ModMail, ctx: Context, pages: list[Embed]) -> No
         await ctx.send(embed)
         return
 
-    msg = await ctx.send(pages[0])
+    msg = await ctx.send(pages[0], components=paginator_components(0, len(pages)))
 
-    for reaction in ["⏮️", "◀️", "⏹️", "▶️", "⏭️"]:
-        await msg.add_reaction(reaction)
-
-    await bot.state.set(
-        f"reaction_menu:{msg.channel.id}:{msg.id}",
-        {
-            "kind": "paginator",
-            "end": int(time.time()) + 180,
-            "data": {
-                "page": 0,
-                "all_pages": [page.to_dict() for page in pages],
-            },
-        },
+    await create_menu(
+        bot,
+        msg,
+        "paginator",
+        {"page": 0, "all_pages": [page.to_dict() for page in pages]},
+        ctx.author.id,
     )
-    await bot.state.sadd("reaction_menu_keys", f"reaction_menu:{msg.channel.id}:{msg.id}")
+
+
+def selection_components(guilds: list[list[Any]], page: int) -> list[dict[str, Any]]:
+    rows = [
+        components.row(
+            components.string_select(
+                "selection:choose",
+                [
+                    components.option(
+                        name,
+                        str(guild),
+                        "Existing ticket." if existing else "Create a new ticket.",
+                    )
+                    for guild, name, existing in guilds[page * 25 : (page + 1) * 25]
+                ],
+                placeholder="Select a server",
+            )
+        )
+    ]
+
+    total = (len(guilds) + 24) // 25
+    if total > 1:
+        rows.append(
+            components.row(
+                components.button("Previous", "selection:prev", disabled=page == 0),
+                components.button(f"Page {page + 1}/{total}", "selection:page", disabled=True),
+                components.button("Next", "selection:next", disabled=page == total - 1),
+            )
+        )
+
+    return rows
 
 
 async def select_guild(bot: ModMail, message: Message, msg: Message) -> None:
-    guilds = {}
+    guilds = []
 
     user_guilds = await get_user_guilds(bot, message.author)
     if user_guilds is None:
         embed = Embed(
-            f"Please [click here]({bot.config.BASE_URI}/login?redirect=/authorized) to verify. "
-            "This will allow the bot to see your servers and is required for the bot to function. "
-            "Then, close the page and return back here."
+            "Please verify using the button below. This will allow the bot to see your servers "
+            "and is required for the bot to function. Then, close the page and return back here."
         )
-        await msg.edit(embed)
+        await msg.edit(
+            embed,
+            components=[
+                components.row(
+                    components.link_button(
+                        "Verify", f"{bot.config.BASE_URI}/login?redirect=/authorized"
+                    )
+                )
+            ],
+        )
 
         await bot.state.set(
             f"user_select:{message.author.id}",
@@ -247,73 +461,26 @@ async def select_guild(bot: ModMail, message: Message, msg: Message) -> None:
             if is_modmail_channel(text_channel, message.author.id):
                 channel = text_channel
 
-        if not channel:
-            guilds[str(guild.id)] = (guild.name, False)
-        else:
-            guilds[str(guild.id)] = (guild.name, True)
+        guilds.append([guild.id, guild.name, channel is not None])
 
     if len(guilds) == 0:
         await message.channel.send(ErrorEmbed("Oops, something strange happened. No server found."))
         return
 
-    embeds = []
-
-    for chunk in [list(guilds.items())[i : i + 10] for i in range(0, len(guilds), 10)]:
-        embed = Embed(
-            "Select Server",
-            "Please select the server you want to send this message to. You can do so by reacting "
-            "with the corresponding emote.",
-        )
-
-        if len(guilds) > 10:
-            embed.set_footer("Use the reactions to flip pages.")
-
-        for guild, value in chunk:
-            embed.add_field(
-                f"{len(embed.fields) + 1}: {value[0]}",
-                f"{'Create a new ticket.' if value[1] is False else 'Existing ticket.'}\n"
-                f"Server ID: {guild}",
-            )
-
-        embeds.append(embed)
-
-    await msg.edit(embeds[0])
-
-    if len(guilds) > 10:
-        await msg.add_reaction("◀️")
-        await msg.add_reaction("▶️")
-
-    emojis = ["1⃣", "2⃣", "3⃣", "4⃣", "5⃣", "6⃣", "7⃣", "8⃣", "9⃣", "🔟"]
-
-    for reaction in emojis[: len(embeds[0].fields)]:
-        await msg.add_reaction(reaction)
-
-    await bot.state.set(
-        f"reaction_menu:{msg.channel.id}:{msg.id}",
-        {
-            "kind": "selection",
-            "end": int(time.time()) + 180,
-            "data": {
-                "msg": message._data,
-                "page": 0,
-                "all_pages": [embed.to_dict() for embed in embeds],
-            },
-        },
+    embed = Embed(
+        "Select Server",
+        "Please select the server you want to send this message to using the menu below.",
     )
-    await bot.state.sadd("reaction_menu_keys", f"reaction_menu:{msg.channel.id}:{msg.id}")
 
+    await msg.edit(embed, components=selection_components(guilds, 0))
 
-async def get_reaction_menu(
-    bot: ModMail, payload: discord.RawReactionActionEvent, kind: str
-) -> tuple[dict[str, Any], DMChannel, Message] | tuple[None, None, None]:
-    menu = await bot.state.get(f"reaction_menu:{payload.channel_id}:{payload.message_id}")
-    if menu and menu["kind"] == kind:
-        channel = create_fake_channel(bot, payload.channel_id)
-        message = create_fake_message(bot, channel, payload.message_id)
-
-        return menu, channel, message
-
-    return None, None, None
+    await create_menu(
+        bot,
+        msg,
+        "selection",
+        {"msg": message._data, "page": 0, "guilds": guilds},
+        message.author.id,
+    )
 
 
 async def get_data(bot: ModMail, guild: int) -> Any:
@@ -482,6 +649,16 @@ async def get_premium_slots(bot: ModMail, user: int) -> int:
         return 1
 
     return 0
+
+
+async def has_premium(bot: ModMail, guild: int) -> bool:
+    if not bot.config.MAIN_SERVER:
+        return True
+
+    async with bot.pool.acquire() as conn:
+        res = await conn.fetchrow("SELECT identifier FROM premium WHERE $1=any(guild)", guild)
+
+    return res is not None
 
 
 async def remove_premium(bot: ModMail, guild: int) -> None:

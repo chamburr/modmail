@@ -21,15 +21,17 @@ for them. Otherwise, a new category is created with the given name, or ModMail b
 
 ## accessrole
 
-Set or clear the roles that have access to ticket related commands and replying to tickets. These
-roles, along with administrators, can also view message log links.
+Set the roles that have access to ticket related commands and replying to tickets. These roles,
+along with administrators, can also view message log links. Choose them from a menu if no roles are
+specified.
 
 - Usage: `[roles]`
 - Alias: modrole, supportrole
 
 ## pingrole
 
-Set or clear the roles mentioned when a ticket is opened. You can also use `everyone` and `here`.
+Set the roles mentioned when a ticket is opened. You can also use `everyone` and `here`. Choose them
+from a menu if no roles are specified.
 
 - Usage: `[roles]`
 - Alias: mentionrole
@@ -45,6 +47,7 @@ Toggle ticket logging and optionally in an existing channel.
 
 Toggle whether commands are required to reply to a ticket.
 
+- Usage: `[enabled]`
 - Alias: commandrequired
 
 ## greetingmessage
@@ -65,14 +68,17 @@ Set or clear the message that is sent when a ticket is closed. Tags \`{username}
 
 ## loggingplus
 
-Toggle advanced logging which includes messages sent and received, between disabled, enabled with AI
-summary, and enabled without AI summary.
+Set advanced logging which includes messages sent and received, to disabled, enabled with AI
+summary, or enabled without AI summary. Cycles between them if no mode is specified.
 
+- Usage: `[disabled|ai|plain]`
 - Alias: advancedlogging, advancedlogs
 
 ## anonymous
 
 Toggle default anonymous messages.
+
+- Usage: `[enabled]`
 
 ## toggle
 
@@ -304,6 +310,12 @@ Use a snippet anonymously.
 ## snippetadd
 
 Add a snippet. Tags \`{username}\`, \`{userid}\` and \`{usermention}\` can be used.
+
+- Usage: `<name> <content>`
+
+## snippetedit
+
+Edit the content of a snippet.
 
 - Usage: `<name> <content>`
 

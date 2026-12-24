@@ -60,15 +60,7 @@ def in_database() -> Check[Context]:
 
 def is_premium() -> Check[Context]:
     async def predicate(ctx: Context) -> bool:
-        if not ctx.bot.config.MAIN_SERVER:
-            return True
-
-        async with ctx.bot.pool.acquire() as conn:
-            res = await conn.fetchrow(
-                "SELECT identifier FROM premium WHERE $1=any(guild)", ctx.guild.id
-            )
-
-        if not res:
+        if not await tools.has_premium(ctx.bot, ctx.guild.id):
             await ctx.send(
                 ErrorEmbed(
                     "This server does not have premium. Want to get premium? More information is "

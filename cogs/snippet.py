@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 
+from typing import Any
+
 import asyncpg
 
 from discord.ext import commands
@@ -9,9 +11,11 @@ from discord.ext import commands
 from classes.bot import ModMail
 from classes.context import Context
 from classes.embed import Embed, ErrorEmbed
-from utils import checks, tools
+from utils import checks, components, tools
 
 log = logging.getLogger(__name__)
+
+NAME_OPTION = {"description": "The snippet name.", "autocomplete": "snippet"}
 
 
 class Snippet(commands.Cog):
@@ -23,7 +27,12 @@ class Snippet(commands.Cog):
     @checks.is_premium()
     @checks.is_mod()
     @commands.guild_only()
-    @commands.command(description="Use a snippet.", aliases=["s"], usage="snippet <name>")
+    @commands.command(
+        description="Use a snippet.",
+        aliases=["s"],
+        usage="snippet <name>",
+        extras={"slash": "snippet use", "options": {"name": NAME_OPTION}},
+    )
     async def snippet(self, ctx: Context, *, name: str) -> None:
         async with self.bot.pool.acquire() as conn:
             res = await conn.fetchrow(
@@ -45,7 +54,10 @@ class Snippet(commands.Cog):
     @checks.is_mod()
     @commands.guild_only()
     @commands.command(
-        description="Use a snippet anonymously.", aliases=["as"], usage="asnippet <name>"
+        description="Use a snippet anonymously.",
+        aliases=["as"],
+        usage="asnippet <name>",
+        extras={"slash": "snippet anonymous", "options": {"name": NAME_OPTION}},
     )
     async def asnippet(self, ctx: Context, *, name: str) -> None:
         async with self.bot.pool.acquire() as conn:
@@ -70,6 +82,11 @@ class Snippet(commands.Cog):
         description="Add a snippet. Tags `{username}`, `{userid}` and `{usermention}` "
         "can be used.",
         usage="snippetadd <name> <content>",
+        extras={
+            "slash": "snippet add",
+            "modal": "snippet_modal",
+            "options": {"name": {"hidden": True}, "content": {"hidden": True}},
+        },
     )
     async def snippetadd(self, ctx: Context, name: str, *, content: str) -> None:
         if len(name) > 100:
@@ -99,11 +116,77 @@ class Snippet(commands.Cog):
     @checks.is_premium()
     @checks.is_mod()
     @commands.guild_only()
-    @commands.command(description="Remove a snippet.", usage="snippetremove <name>")
+    @commands.command(
+        description="Edit the content of a snippet.",
+        usage="snippetedit <name> <content>",
+        extras={
+            "slash": "snippet edit",
+            "modal": "snippet_modal",
+            "options": {"name": NAME_OPTION, "content": {"hidden": True}},
+        },
+    )
+    async def snippetedit(self, ctx: Context, name: str, *, content: str) -> None:
+        if len(content) > 1000:
+            await ctx.send(ErrorEmbed("The snippet content cannot exceed 1000 characters."))
+            return
+
+        async with self.bot.pool.acquire() as conn:
+            res = await conn.execute(
+                "UPDATE snippet SET content=$1 WHERE name=$2 AND guild=$3",
+                content,
+                name.lower(),
+                ctx.guild.id,
+            )
+
+        if res == "UPDATE 0":
+            await ctx.send(ErrorEmbed("A snippet with that name was not found."))
+            return
+
+        await ctx.send(Embed("The snippet was edited successfully."))
+
+    async def snippet_modal(self, ctx: Context, values: dict[str, str]) -> dict[str, Any] | None:
+        name = values.get("name")
+        content = None
+
+        if ctx.command.name == "snippetedit":
+            if not name:
+                return None
+
+            async with self.bot.pool.acquire() as conn:
+                res = await conn.fetchrow(
+                    "SELECT content FROM snippet WHERE name=$1 AND guild=$2",
+                    name.lower(),
+                    ctx.guild.id,
+                )
+
+            if not res:
+                await ctx.send(ErrorEmbed("A snippet with that name was not found."))
+                return True
+
+            content = res[0]
+
+        return components.modal(
+            f"command:{ctx.command.name}",
+            "Edit Snippet" if ctx.command.name == "snippetedit" else "Add Snippet",
+            components.text_input("name", "Name", value=name, max_length=100),
+            components.text_input(
+                "content", "Content", components.PARAGRAPH, value=content, max_length=1000
+            ),
+        )
+
+    @checks.in_database()
+    @checks.is_premium()
+    @checks.is_mod()
+    @commands.guild_only()
+    @commands.command(
+        description="Remove a snippet.",
+        usage="snippetremove <name>",
+        extras={"slash": "snippet remove", "options": {"name": NAME_OPTION}},
+    )
     async def snippetremove(self, ctx: Context, *, name: str) -> None:
         async with self.bot.pool.acquire() as conn:
             res = await conn.execute(
-                "DELETE FROM snippet WHERE name=$1 AND guild=$2", name, ctx.guild.id
+                "DELETE FROM snippet WHERE name=$1 AND guild=$2", name.lower(), ctx.guild.id
             )
 
         if res == "DELETE 0":
@@ -116,7 +199,14 @@ class Snippet(commands.Cog):
     @checks.is_premium()
     @checks.is_mod()
     @commands.guild_only()
-    @commands.command(description="Remove all the snippets.", usage="snippetclear")
+    @commands.command(
+        description="Remove all the snippets.",
+        usage="snippetclear",
+        extras={
+            "slash": "snippet clear",
+            "confirm": "This will remove every snippet in this server.",
+        },
+    )
     async def snippetclear(self, ctx: Context) -> None:
         async with self.bot.pool.acquire() as conn:
             await conn.execute("DELETE FROM snippet WHERE guild=$1", ctx.guild.id)
@@ -126,12 +216,12 @@ class Snippet(commands.Cog):
     @checks.in_database()
     @checks.is_premium()
     @checks.is_mod()
-    @checks.bot_has_permissions(add_reactions=True)
     @commands.guild_only()
     @commands.command(
         description="View all the snippets or a specific one if specified.",
         aliases=["viewsnippets", "snippetlist", "vs"],
         usage="viewsnippet [name]",
+        extras={"slash": "snippet view", "options": {"name": NAME_OPTION}},
     )
     async def viewsnippet(self, ctx: Context, *, name: str | None = None) -> None:
         if name:
@@ -171,7 +261,7 @@ class Snippet(commands.Cog):
                     False,
                 )
 
-            page.set_footer("Use the reactions to flip pages.")
+            page.set_footer("Use the buttons to flip pages.")
             all_pages.append(page)
 
         if len(all_pages) == 1:

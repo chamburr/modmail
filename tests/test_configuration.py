@@ -16,6 +16,7 @@ from conftest import (
     PING_ROLE,
     TICKET_CH,
     USER_ID,
+    custom_ids,
     field,
 )
 
@@ -366,8 +367,35 @@ async def test_accessrole_multiple_and_clear(h: Any) -> None:
     await h.guild_message(f"=accessrole {PING_ROLE} Staff")
     assert h.db.data[GUILD_ID]["accessrole"] == [PING_ROLE, MOD_ROLE]
 
+    h.http.calls.clear()
     await h.guild_message("=modrole")
+    assert h.db.data[GUILD_ID]["accessrole"] == [PING_ROLE, MOD_ROLE]
+    prompt = h.http.sent(GENERAL_CH)[0]
+    select = prompt.body["components"][0]["components"][0]
+    assert select["type"] == 6
+    assert select["custom_id"] == "config:accessrole"
+    assert (select["min_values"], select["max_values"]) == (0, 10)
+    assert [int(x["id"]) for x in select["default_values"]] == [PING_ROLE, MOD_ROLE]
+
+    data = await h.component("config:accessrole", h.last_message_id(GENERAL_CH), values=[])
+    assert h.callbacks(data)[0].body == {"type": 6}
     assert h.db.data[GUILD_ID]["accessrole"] == []
+    result = h.http.find("PATCH", r"/messages/@original$")[0]
+    assert result.embed["description"] == "The role(s) are updated successfully."
+    assert result.body["components"] == []
+
+
+async def test_accessrole_menu_requires_administrator(h: Any) -> None:
+    h.setup_guild()
+    await h.guild_message("=accessrole")
+    data = await h.component(
+        "config:accessrole", h.last_message_id(GENERAL_CH), user=MOD_ID, values=[str(PING_ROLE)]
+    )
+
+    response = h.callbacks(data)[0].body
+    assert response["type"] == 4
+    assert response["data"]["embeds"][0]["title"] == "Permission Denied"
+    assert h.db.data[GUILD_ID]["accessrole"] == [MOD_ROLE]
 
 
 async def test_accessrole_not_found(h: Any) -> None:
@@ -398,7 +426,30 @@ async def test_pingrole(h: Any) -> None:
     assert h.find_embed(contains="The role(s) are not found. Please try again.")
     assert h.db.data[GUILD_ID]["pingrole"] == [GUILD_ID, -1, PING_ROLE]
 
+    h.http.calls.clear()
     await h.guild_message("=mentionrole")
+    assert h.db.data[GUILD_ID]["pingrole"] == [GUILD_ID, -1, PING_ROLE]
+    prompt = h.http.sent(GENERAL_CH)[0]
+    assert custom_ids(prompt) == ["config:pingrole", "config:pingeveryone", "config:pinghere"]
+    select = prompt.body["components"][0]["components"][0]
+    assert [int(x["id"]) for x in select["default_values"]] == [PING_ROLE]
+    assert [x["label"] for x in prompt.body["components"][1]["components"]] == [
+        "@everyone: On",
+        "@here: On",
+    ]
+
+    message_id = h.last_message_id(GENERAL_CH)
+    data = await h.component("config:pinghere", message_id)
+    assert h.db.data[GUILD_ID]["pingrole"] == [GUILD_ID, PING_ROLE]
+    response = h.callbacks(data)[0].body
+    assert response["type"] == 7
+    assert response["data"]["components"][1]["components"][1]["label"] == "@here: Off"
+
+    await h.component("config:pingrole", message_id, values=[str(MOD_ROLE)])
+    assert h.db.data[GUILD_ID]["pingrole"] == [GUILD_ID, MOD_ROLE]
+
+    await h.component("config:pingeveryone", message_id)
+    await h.component("config:pingrole", message_id, values=[])
     assert h.db.data[GUILD_ID]["pingrole"] == []
 
 
