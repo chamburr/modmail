@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import dateparser
 import discord
 
+from discord.channel import CategoryChannel
 from discord.ext import commands
 from discord.ext.commands.errors import (
     ChannelNotFound,
@@ -28,6 +29,20 @@ if TYPE_CHECKING:
     from classes.guild import Guild
 
 log = logging.getLogger(__name__)
+
+
+class CategoryConverter(commands.CategoryChannelConverter):
+    async def convert(self, ctx: Context, argument: str) -> CategoryChannel:
+        match = self._get_id_match(argument) or re.match(r"<#([0-9]+)>$", argument)
+        channel_id = int(match.group(1)) if match else None
+
+        for channel in await ctx.guild.channels():
+            if isinstance(channel, CategoryChannel) and (
+                channel.id == channel_id or channel.name == argument
+            ):
+                return channel
+
+        raise ChannelNotFound(argument)
 
 
 class ChannelConverter(commands.TextChannelConverter):

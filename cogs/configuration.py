@@ -13,9 +13,11 @@ from classes.bot import ModMail
 from classes.context import Context
 from classes.embed import Embed, ErrorEmbed
 from utils import checks, tools
-from utils.converters import ChannelConverter, PingRoleConverter, RoleConverter
+from utils.converters import CategoryConverter, ChannelConverter, PingRoleConverter, RoleConverter
 
 log = logging.getLogger(__name__)
+
+CATEGORY_CHANNEL_LIMIT = 50
 
 
 class Configuration(commands.Cog):
@@ -135,31 +137,103 @@ class Configuration(commands.Cog):
     @checks.has_permissions(administrator=True)
     @commands.guild_only()
     @commands.command(
-        description="Re-create the category for the ModMail channels.", usage="category [name]"
+        description="Re-create the category for the ModMail channels or use an existing category.",
+        usage="category [category | name]",
     )
-    async def category(self, ctx: Context, *, name: str = "ModMail") -> None:
-        if len(name) > 100:
-            await ctx.send(ErrorEmbed("The category name cannot be longer than 100 characters"))
+    async def category(
+        self, ctx: Context, category: CategoryConverter | None, *, name: str | None = None
+    ) -> None:
+        if category and name:
+            await ctx.send(
+                ErrorEmbed("Specify either an existing category or a name for a new one, not both.")
+            )
             return
 
         data = await tools.get_data(self.bot, ctx.guild.id)
-        if await ctx.guild.get_channel(data[2]):
+
+        if category is None:
+            name = name or "ModMail"
+            if len(name) > 100:
+                await ctx.send(ErrorEmbed("The category name cannot be longer than 100 characters"))
+                return
+
+            if await ctx.guild.get_channel(data[2]):
+                await ctx.send(
+                    ErrorEmbed(
+                        "A ModMail category already exists. Please delete that category and try "
+                        "again."
+                    )
+                )
+                return
+
+            overwrites = await self._get_overwrites(ctx, data[3])
+            category = await ctx.guild.create_category(name=name, overwrites=overwrites)
+
+            async with self.bot.pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE data SET category=$1 WHERE guild=$2", category.id, ctx.guild.id
+                )
+
+            await ctx.send(Embed("Successfully created the category."))
+            return
+
+        if category.id == data[2]:
+            await ctx.send(ErrorEmbed("That category is already the ModMail category."))
+            return
+
+        channels = await ctx.guild.channels()
+        slots = CATEGORY_CHANNEL_LIMIT - len(
+            [x for x in channels if getattr(x, "category_id", None) == category.id]
+        )
+
+        log_channel = await ctx.guild.get_channel(data[4])
+        move_log = log_channel is not None and log_channel.category_id != category.id
+        if move_log:
+            slots -= 1
+
+        if slots < 0:
             await ctx.send(
                 ErrorEmbed(
-                    "A ModMail category already exists. Please delete that category and try again."
+                    "Could not swap the category because it has too many channels to move the "
+                    "logging channel over. Choose another category or remove some channels."
                 )
             )
             return
 
-        overwrites = await self._get_overwrites(ctx, data[3])
-        category = await ctx.guild.create_category(name=name, overwrites=overwrites)
+        tickets = [
+            x
+            for x in channels
+            if getattr(x, "category_id", None) == data[2] and tools.is_modmail_channel(x)
+        ]
+        move_tickets = len(tickets) <= slots
+
+        if move_log:
+            await log_channel.edit(category=category)
 
         async with self.bot.pool.acquire() as conn:
             await conn.execute(
                 "UPDATE data SET category=$1 WHERE guild=$2", category.id, ctx.guild.id
             )
 
-        await ctx.send(Embed("Successfully created the category."))
+        if move_tickets:
+            for ticket in tickets:
+                await ticket.edit(category=category)
+
+        if log_channel and move_tickets:
+            result = "Category swapped. Logging channel and all tickets moved."
+        elif log_channel:
+            result = (
+                "Category swapped, logging channel moved. Old tickets were unable to be moved due "
+                "to the channel limit."
+            )
+        elif move_tickets:
+            result = "Category swapped. All tickets moved."
+        else:
+            result = (
+                "Category swapped. Old tickets were unable to be moved due to the channel limit."
+            )
+
+        await ctx.send(Embed(f"{result} New tickets will show up under {category.name}."))
 
     @checks.bot_has_permissions(manage_channels=True, manage_roles=True)
     @checks.in_database()

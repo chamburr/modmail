@@ -13,9 +13,11 @@ Change the prefix or view the current prefix.
 
 ## category
 
-Re-create the category for the ModMail channels.
+Re-create the category for the ModMail channels, or use an existing category. If an existing
+category is specified, the logging channel and the tickets are moved over if the category has room
+for them. Otherwise, a new category is created with the given name, or ModMail by default.
 
-- Usage: `[name]`
+- Usage: `[category | name]`
 
 ## accessrole
 
