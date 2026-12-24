@@ -145,6 +145,17 @@ async def test_slash_command_payload_is_valid(h: Any) -> None:
     assert by_name["premium"]["options"][0]["options"] == [
         {"type": 3, "name": "guild", "description": "The guild.", "required": False}
     ]
+    assert by_name["category"]["contexts"] == [0]
+    assert by_name["category"]["options"] == [
+        {
+            "type": 7,
+            "name": "category",
+            "description": "The category.",
+            "required": False,
+            "channel_types": [4],
+        },
+        {"type": 3, "name": "name", "description": "The name.", "required": False},
+    ]
     for name in ("premiumassign", "premiumremove", "premiumstatus", "viewpremium"):
         assert name not in names
 

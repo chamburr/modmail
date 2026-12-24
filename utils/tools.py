@@ -15,6 +15,7 @@ from discord.user import User
 from classes.channel import DMChannel, TextChannel
 from classes.embed import Embed, ErrorEmbed
 from classes.message import Message
+from utils.converters import CategoryConverter
 
 if TYPE_CHECKING:
     from classes.bot import ModMail
@@ -97,14 +98,18 @@ def format_usage(prefix: str, command: commands.Command) -> str:
 def _slash_options(command: commands.Command) -> list[dict[str, Any]]:
     options = []
     for param in command.clean_params.values():
-        options.append(
-            {
-                "type": 3,
-                "name": param.name.lower(),
-                "description": f"The {param.name}.",
-                "required": _slash_param_required(param),
-            }
-        )
+        option = {
+            "type": 3,
+            "name": param.name.lower(),
+            "description": f"The {param.name}.",
+            "required": _slash_param_required(param),
+        }
+
+        if CategoryConverter in (param.annotation, *typing.get_args(param.annotation)):
+            option["type"] = 7
+            option["channel_types"] = [4]
+
+        options.append(option)
 
     options.sort(key=lambda option: not option["required"])
 
