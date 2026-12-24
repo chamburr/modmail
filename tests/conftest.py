@@ -48,7 +48,6 @@ ENV = {
     "BOT_CLUSTERS": "1",
     "MAIN_SERVER": "",
     "SUPPORT_SERVER": "https://discord.gg/wjWJwJB",
-    "SLASH_COMMANDS": "true",
     "OWNER_USERS": str(OWNER_ID),
     "ADMIN_USERS": str(ADMIN_ID),
     "PREMIUM1_ROLE": "0",

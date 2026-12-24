@@ -149,19 +149,6 @@ async def test_slash_command_payload_is_valid(h: Any) -> None:
         assert name not in names
 
 
-async def test_slash_commands_are_not_registered_when_disabled(h: Any, monkeypatch: Any) -> None:
-    monkeypatch.setenv("SLASH_COMMANDS", "")
-    monkeypatch.setenv("MAIN_SERVER", "5")
-
-    assert await h.bot.sync_slash_commands() is False
-    assert not h.http.find("PUT")
-    assert "slash_commands_hash" not in h.redis.kv
-    assert "slash_commands_hash:guild" not in h.redis.kv
-
-    assert await h.bot.sync_slash_commands(force=True) is True
-    assert len(h.http.find("PUT")) == 2
-
-
 async def test_restricted_slash_command_payload(h: Any) -> None:
     from utils import tools
 

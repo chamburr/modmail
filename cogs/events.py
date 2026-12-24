@@ -174,9 +174,6 @@ class Events(commands.Cog):
         await self.bot.state.parse_message_create(payload, None)
 
     async def send_prefix_notice(self, ctx: Context) -> None:
-        if not self.bot.slash_commands_enabled:
-            return
-
         if ctx.command.cog_name in ["Admin", "Owner"]:
             return
 
