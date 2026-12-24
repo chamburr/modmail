@@ -21,13 +21,13 @@ EXPECTED_COGS = {
 
 EXPECTED_COMMANDS = {
     "accessrole", "aclose", "acloseall", "aiprompt", "aireply", "anonymous", "areply", "asnippet",
-    "banserver", "banuser", "bash", "blacklist", "blacklistclear", "category", "categoryreplace",
-    "close", "closeall", "closingmessage", "commandonly", "confirmation", "console", "createinvite",
-    "echo", "eval", "givepremium", "greetingmessage", "help", "invite", "invoke", "logging",
-    "loggingplus", "new", "partners", "permissions", "ping", "pingrole", "prefix", "premium",
-    "premiumassign", "premiumremove", "premiumstatus", "reply", "restart", "send", "serverinfo",
-    "setup", "sharedservers", "snippet", "snippetadd", "snippetclear", "snippetremove", "source",
-    "sql", "stats", "support", "toggle", "transferpremium", "unbanserver", "unbanuser", "userinfo",
+    "banserver", "banuser", "bash", "blacklist", "blacklistclear", "category", "close", "closeall",
+    "closingmessage", "commandonly", "confirmation", "console", "createinvite", "echo", "eval",
+    "givepremium", "greetingmessage", "help", "invite", "invoke", "logging", "loggingplus", "new",
+    "partners", "permissions", "ping", "pingrole", "prefix", "premium", "premiumassign",
+    "premiumremove", "premiumstatus", "reply", "restart", "send", "serverinfo", "setup",
+    "sharedservers", "snippet", "snippetadd", "snippetclear", "snippetremove", "source", "sql",
+    "stats", "support", "toggle", "transferpremium", "unbanserver", "unbanuser", "userinfo",
     "viewblacklist", "viewconfig", "viewpremium", "viewsnippet", "website", "whitelist",
     "wipepremium",
 }  # fmt: skip
@@ -146,13 +146,17 @@ async def test_slash_command_payload_is_valid(h: Any) -> None:
         {"type": 3, "name": "guild", "description": "The guild.", "required": False}
     ]
     assert by_name["category"]["contexts"] == [0]
-    assert [x["name"] for x in by_name["category"]["options"]] == ["new", "replace"]
-    assert by_name["category"]["options"][1]["options"] == [
-        {"type": 3, "name": "category", "description": "The category.", "required": True}
+    assert by_name["category"]["options"] == [
+        {
+            "type": 7,
+            "name": "category",
+            "description": "The category.",
+            "required": False,
+            "channel_types": [4],
+        },
+        {"type": 3, "name": "name", "description": "The name.", "required": False},
     ]
-    for name in (
-        "categoryreplace", "premiumassign", "premiumremove", "premiumstatus", "viewpremium",
-    ):  # fmt: skip
+    for name in ("premiumassign", "premiumremove", "premiumstatus", "viewpremium"):
         assert name not in names
 
 

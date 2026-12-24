@@ -131,11 +131,11 @@ async def test_category(h: Any) -> None:
     assert h.find_embed(contains="A ModMail category already exists.")
 
     del h.redis.kv[f"channel:{CATEGORY_CH}"]
-    await h.guild_message("=category Tickets")
+    await h.guild_message("=category Support Tickets")
 
     created = h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")
     assert len(created) == 1
-    assert created[0].body["name"] == "Tickets"
+    assert created[0].body["name"] == "Support Tickets"
     assert created[0].body["type"] == 4
     assert {int(x["id"]) for x in created[0].body["permission_overwrites"]} == {
         GUILD_ID,
@@ -150,6 +150,23 @@ async def test_category_default_name(h: Any) -> None:
     del h.redis.kv[f"channel:{CATEGORY_CH}"]
     await h.guild_message("=category")
     assert h.http.find("POST", "/channels$")[0].body["name"] == "ModMail"
+
+
+async def test_category_name_too_long(h: Any) -> None:
+    h.setup_guild()
+    del h.redis.kv[f"channel:{CATEGORY_CH}"]
+    await h.guild_message(f"=category {'a' * 101}")
+
+    assert h.find_embed(contains="The category name cannot be longer than 100 characters")
+    assert not h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")
+
+
+async def test_category_slash(h: Any) -> None:
+    h.setup_guild()
+    del h.redis.kv[f"channel:{CATEGORY_CH}"]
+    await h.interaction("category", {"name": "Tickets"})
+
+    assert h.http.find("POST", "/channels$")[0].body["name"] == "Tickets"
 
 
 NEW_CATEGORY_CH = 1000000000000000090
@@ -168,14 +185,14 @@ def _parent(h: Any, channel: int) -> int:
 
 
 @pytest.mark.parametrize(
-    "argument", [str(NEW_CATEGORY_CH), f"<#{NEW_CATEGORY_CH}>", "Support Tickets"]
+    "argument", [str(NEW_CATEGORY_CH), f"<#{NEW_CATEGORY_CH}>", '"Support Tickets"']
 )
 async def test_category_replace(h: Any, argument: str) -> None:
     h.setup_guild()
     h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
     h.add_ticket()
     h.add_ticket(user_id=MOD_ID, channel_id=TICKET_CH + 1)
-    await h.guild_message(f"=categoryreplace {argument}")
+    await h.guild_message(f"=category {argument}")
 
     assert h.db.data[GUILD_ID]["category"] == NEW_CATEGORY_CH
     assert h.db.data[GUILD_ID]["logging"] == LOG_CH
@@ -190,7 +207,7 @@ async def test_category_replace(h: Any, argument: str) -> None:
 async def test_category_replace_slash(h: Any) -> None:
     h.setup_guild()
     h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
-    await h.interaction("category", {"category": str(NEW_CATEGORY_CH)}, subcommand="replace")
+    await h.interaction("category", {"category": str(NEW_CATEGORY_CH)})
 
     assert h.db.data[GUILD_ID]["category"] == NEW_CATEGORY_CH
     assert _parent(h, LOG_CH) == NEW_CATEGORY_CH
@@ -200,7 +217,7 @@ async def test_category_replace_leaves_other_channels(h: Any) -> None:
     h.setup_guild()
     h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
     h.add_channel(GUILD_ID, TICKET_CH, "notes", parent_id=CATEGORY_CH)
-    await h.guild_message(f"=categoryreplace {NEW_CATEGORY_CH}")
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
 
     assert _parent(h, TICKET_CH) == CATEGORY_CH
     assert _parent(h, LOG_CH) == NEW_CATEGORY_CH
@@ -212,7 +229,7 @@ async def test_category_replace_tickets_over_limit(h: Any) -> None:
     _fill_category(h, 48)
     h.add_ticket()
     h.add_ticket(user_id=MOD_ID, channel_id=TICKET_CH + 1)
-    await h.guild_message(f"=categoryreplace {NEW_CATEGORY_CH}")
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
 
     assert h.db.data[GUILD_ID]["category"] == NEW_CATEGORY_CH
     assert _parent(h, LOG_CH) == NEW_CATEGORY_CH
@@ -229,7 +246,7 @@ async def test_category_replace_tickets_at_limit(h: Any) -> None:
     h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
     _fill_category(h, 48)
     h.add_ticket()
-    await h.guild_message(f"=categoryreplace {NEW_CATEGORY_CH}")
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
 
     assert _parent(h, TICKET_CH) == NEW_CATEGORY_CH
     assert h.find_embed(contains="Logging channel and all tickets moved.")
@@ -240,7 +257,7 @@ async def test_category_replace_full(h: Any) -> None:
     h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
     _fill_category(h, 50)
     h.add_ticket()
-    await h.guild_message(f"=categoryreplace {NEW_CATEGORY_CH}")
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
 
     assert h.db.data[GUILD_ID]["category"] == CATEGORY_CH
     assert not h.http.find("PATCH", r"^/channels/[0-9]+$")
@@ -255,7 +272,7 @@ async def test_category_replace_without_logging(h: Any) -> None:
     h.db.set_data(GUILD_ID, logging=None)
     h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
     h.add_ticket()
-    await h.guild_message(f"=categoryreplace {NEW_CATEGORY_CH}")
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
 
     assert _parent(h, TICKET_CH) == NEW_CATEGORY_CH
     assert _parent(h, LOG_CH) == CATEGORY_CH
@@ -264,7 +281,7 @@ async def test_category_replace_without_logging(h: Any) -> None:
     h.db.set_data(GUILD_ID, category=CATEGORY_CH)
     h.add_ticket(channel_id=TICKET_CH + 1)
     _fill_category(h, 49)
-    await h.guild_message(f"=categoryreplace {NEW_CATEGORY_CH}")
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
 
     assert h.db.data[GUILD_ID]["category"] == NEW_CATEGORY_CH
     assert _parent(h, TICKET_CH + 1) == CATEGORY_CH
@@ -279,7 +296,7 @@ async def test_category_replace_logging_already_inside(h: Any) -> None:
     h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
     h.add_channel(GUILD_ID, LOG_CH, "modmail-log", parent_id=NEW_CATEGORY_CH)
     _fill_category(h, 49)
-    await h.guild_message(f"=categoryreplace {NEW_CATEGORY_CH}")
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
 
     assert h.db.data[GUILD_ID]["category"] == NEW_CATEGORY_CH
     assert not h.http.find("PATCH", r"^/channels/[0-9]+$")
@@ -290,25 +307,27 @@ async def test_category_replace_deleted_category(h: Any) -> None:
     h.setup_guild()
     del h.redis.kv[f"channel:{CATEGORY_CH}"]
     h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
-    await h.guild_message(f"=categoryreplace {NEW_CATEGORY_CH}")
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
 
     assert h.db.data[GUILD_ID]["category"] == NEW_CATEGORY_CH
     assert _parent(h, LOG_CH) == NEW_CATEGORY_CH
 
 
-@pytest.mark.parametrize("argument", ["", str(GENERAL_CH), "1000000000000009999", "Missing"])
-async def test_category_replace_invalid(h: Any, argument: str) -> None:
+async def test_category_replace_with_name(h: Any) -> None:
     h.setup_guild()
-    await h.guild_message(f"=categoryreplace {argument}".strip())
+    h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
+    await h.interaction("category", {"category": str(NEW_CATEGORY_CH), "name": "Tickets"})
 
-    embed = h.find_embed(title="Invalid Arguments")
-    assert "=categoryreplace <category>" in embed["fields"][0]["value"]
+    assert h.find_embed(
+        contains="Specify either an existing category or a name for a new one, not both."
+    )
     assert h.db.data[GUILD_ID]["category"] == CATEGORY_CH
+    assert not h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")
 
 
 async def test_category_replace_same_category(h: Any) -> None:
     h.setup_guild()
-    await h.guild_message(f"=categoryreplace {CATEGORY_CH}")
+    await h.guild_message(f"=category {CATEGORY_CH}")
 
     assert h.find_embed(contains="That category is already the ModMail category.")
     assert not h.http.find("PATCH", r"^/channels/[0-9]+$")
@@ -317,18 +336,10 @@ async def test_category_replace_same_category(h: Any) -> None:
 async def test_category_replace_requires_administrator(h: Any) -> None:
     h.setup_guild()
     h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
-    await h.guild_message(f"=categoryreplace {NEW_CATEGORY_CH}", author=USER_ID)
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}", author=USER_ID)
 
     assert "Administrator" in h.find_embed(title="Permission Denied")["description"]
     assert h.db.data[GUILD_ID]["category"] == CATEGORY_CH
-
-
-async def test_category_new_slash(h: Any) -> None:
-    h.setup_guild()
-    del h.redis.kv[f"channel:{CATEGORY_CH}"]
-    await h.interaction("category", {"name": "Tickets"}, subcommand="new")
-
-    assert h.http.find("POST", "/channels$")[0].body["name"] == "Tickets"
 
 
 @pytest.mark.parametrize("argument", [f"<@&{PING_ROLE}>", str(PING_ROLE), "Pingable"])
@@ -421,10 +432,7 @@ async def test_logging_without_category(h: Any) -> None:
     h.db.set_data(GUILD_ID, logging=None)
     del h.redis.kv[f"channel:{CATEGORY_CH}"]
     await h.guild_message("=logging")
-    assert h.find_embed(contains="Use either `=setup` or `=category` to create the category")
-
-    await h.interaction("logging")
-    assert h.find_embed(contains="Use either `/setup` or `/category new` to create the category")
+    assert h.find_embed(contains="Your server does not have a ModMail category yet.")
 
 
 async def test_toggles(h: Any) -> None:

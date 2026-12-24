@@ -137,45 +137,46 @@ class Configuration(commands.Cog):
     @checks.has_permissions(administrator=True)
     @commands.guild_only()
     @commands.command(
-        description="Re-create the category for the ModMail channels.",
-        usage="category [name]",
-        extras={"slash": "category new"},
+        description="Re-create the category for the ModMail channels or use an existing category.",
+        usage="category [category | name]",
     )
-    async def category(self, ctx: Context, *, name: str = "ModMail") -> None:
-        if len(name) > 100:
-            await ctx.send(ErrorEmbed("The category name cannot be longer than 100 characters"))
-            return
-
-        data = await tools.get_data(self.bot, ctx.guild.id)
-        if await ctx.guild.get_channel(data[2]):
+    async def category(
+        self, ctx: Context, category: CategoryConverter | None, *, name: str | None = None
+    ) -> None:
+        if category and name:
             await ctx.send(
-                ErrorEmbed(
-                    "A ModMail category already exists. Please delete that category and try again."
-                )
+                ErrorEmbed("Specify either an existing category or a name for a new one, not both.")
             )
             return
 
-        overwrites = await self._get_overwrites(ctx, data[3])
-        category = await ctx.guild.create_category(name=name, overwrites=overwrites)
-
-        async with self.bot.pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE data SET category=$1 WHERE guild=$2", category.id, ctx.guild.id
-            )
-
-        await ctx.send(Embed("Successfully created the category."))
-
-    @checks.bot_has_permissions(manage_channels=True)
-    @checks.in_database()
-    @checks.has_permissions(administrator=True)
-    @commands.guild_only()
-    @commands.command(
-        description="Replace the category for the ModMail channels with an existing category.",
-        usage="categoryreplace <category>",
-        extras={"slash": "category replace"},
-    )
-    async def categoryreplace(self, ctx: Context, *, category: CategoryConverter) -> None:
         data = await tools.get_data(self.bot, ctx.guild.id)
+
+        if category is None:
+            name = name or "ModMail"
+            if len(name) > 100:
+                await ctx.send(ErrorEmbed("The category name cannot be longer than 100 characters"))
+                return
+
+            if await ctx.guild.get_channel(data[2]):
+                await ctx.send(
+                    ErrorEmbed(
+                        "A ModMail category already exists. Please delete that category and try "
+                        "again."
+                    )
+                )
+                return
+
+            overwrites = await self._get_overwrites(ctx, data[3])
+            category = await ctx.guild.create_category(name=name, overwrites=overwrites)
+
+            async with self.bot.pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE data SET category=$1 WHERE guild=$2", category.id, ctx.guild.id
+                )
+
+            await ctx.send(Embed("Successfully created the category."))
+            return
+
         if category.id == data[2]:
             await ctx.send(ErrorEmbed("That category is already the ModMail category."))
             return
@@ -371,11 +372,10 @@ class Configuration(commands.Cog):
 
         category = await ctx.guild.get_channel(data[2])
         if category is None:
-            command = tools.slash_name(self.category) if ctx.prefix == "/" else self.category.name
             await ctx.send(
                 ErrorEmbed(
                     f"Your server does not have a ModMail category yet. Use either "
-                    f"`{ctx.prefix}setup` or `{ctx.prefix}{command}` to create the category first."
+                    f"`{ctx.prefix}setup` or `{ctx.prefix}category` to create the category first."
                 )
             )
             return

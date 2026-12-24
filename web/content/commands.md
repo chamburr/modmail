@@ -11,20 +11,13 @@ Change the prefix or view the current prefix.
 - Usage: `[new prefix]`
 - Alias: setprefix
 
-## category new
+## category
 
-Re-create the category for the ModMail channels.
+Re-create the category for the ModMail channels, or use an existing category. If an existing
+category is specified, the logging channel and the tickets are moved over if the category has room
+for them. Otherwise, a new category is created with the given name, or ModMail by default.
 
-- Usage: `[name]`
-- Prefix command: category
-
-## category replace
-
-Replace the category for the ModMail channels with an existing category. The logging channel and
-the tickets are moved over if the category has room for them.
-
-- Usage: `<category>`
-- Prefix command: categoryreplace
+- Usage: `[category | name]`
 
 ## accessrole
 
