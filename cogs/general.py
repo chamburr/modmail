@@ -69,8 +69,12 @@ class General(commands.Cog):
             "contact staff easily.\n\nPlease direct message me if you wish to contact staff. You "
             "can also invite me to your server with the link below"
             + (", or join our support server if you need further help" if support_server else "")
-            + f".\n\nTo setup the bot, run `{ctx.prefix}setup`. All commands are also available "
-            "as slash commands, type `/` to see them.",
+            + f".\n\nTo setup the bot, run `{ctx.prefix}setup`."
+            + (
+                " All commands are also available as slash commands, type `/` to see them."
+                if self.bot.slash_commands_enabled
+                else ""
+            ),
         )
         page.set_thumbnail(bot_user.display_avatar.url)
         page.set_footer("Use the reactions to flip pages.")

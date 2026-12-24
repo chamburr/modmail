@@ -136,6 +136,56 @@ async def test_restart(h: Any) -> None:
     assert [x[0] for x in h.session.posts] == ["http://127.0.0.1:6002/restart"]
 
 
+async def test_console_without_logs(h: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    h.setup_guild()
+    await h.guild_message("=console", author=ADMIN_ID)
+    assert h.find_embed(contains="No logs were found.")
+
+
+async def test_console_shows_last_lines(
+    h: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "main.log").write_text("first\nsecond\nthird\n")
+    h.setup_guild()
+
+    await h.guild_message("=console 2", author=ADMIN_ID)
+    assert h.http.sent(GENERAL_CH)[0].embed["description"] == "```\nsecond\nthird\n```"
+
+    await h.guild_message("=console 0", author=ADMIN_ID)
+    assert h.find_embed(contains="The number of lines must be between 1 and 1000.")
+
+
+async def test_console_sends_long_logs_as_file(
+    h: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "main.log").write_text(
+        "".join(f"line {x} {'x' * 90}\n" for x in range(60))
+    )
+    h.setup_guild()
+
+    await h.guild_message("=console", author=ADMIN_ID)
+    sent = h.http.sent(GENERAL_CH)[0]
+    assert sent.embed["description"] == "Here are the last 50 lines of the logs."
+    assert sent.files == ["modmail_logs.txt"]
+
+
+async def test_console_requires_admin(
+    h: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "main.log").write_text("secret\n")
+    h.setup_guild()
+
+    await h.guild_message("=console", author=MOD_ID)
+    assert not [x for x in h.http.embeds() if "secret" in (x.get("description") or "")]
+
+
 async def test_sharedservers(h: Any) -> None:
     h.setup_guild()
     h.redis.put_json(f"user_guilds:{USER_ID}", [str(GUILD_ID), "5"])

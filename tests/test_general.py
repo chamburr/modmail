@@ -298,6 +298,32 @@ def notices(h: Any) -> list[dict[str, Any]]:
     ]
 
 
+async def test_prefix_notice_is_not_sent_when_slash_commands_are_disabled(
+    h: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SLASH_COMMANDS", "")
+    h.setup_guild()
+    del h.redis.kv[f"prefix_notice:{GUILD_ID}"]
+
+    await h.guild_message("=invite")
+    assert not notices(h)
+    assert f"prefix_notice:{GUILD_ID}" not in h.redis.kv
+
+
+async def test_help_menu_mentions_slash_commands_only_when_enabled(
+    h: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h.setup_guild()
+    await h.guild_message("=help")
+    assert "slash commands" in h.http.sent(GENERAL_CH)[0].embed["description"]
+
+    monkeypatch.setenv("SLASH_COMMANDS", "")
+    await h.guild_message("=help")
+    description = h.http.sent(GENERAL_CH)[1].embed["description"]
+    assert "slash commands" not in description
+    assert description.endswith("run `=setup`.")
+
+
 async def test_prefix_notice_is_sent_once(h: Any) -> None:
     h.setup_guild()
     del h.redis.kv[f"prefix_notice:{GUILD_ID}"]

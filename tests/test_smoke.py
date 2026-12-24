@@ -20,16 +20,16 @@ EXPECTED_COGS = {
 }
 
 EXPECTED_COMMANDS = {
-    "accessrole", "aclose", "acloseall", "aiprompt", "aireply", "anonymous", "areply",
-    "asnippet", "banserver", "banuser", "bash", "blacklist", "blacklistclear", "category",
-    "close", "closeall", "closingmessage", "commandonly", "confirmation", "createinvite",
-    "echo", "eval", "givepremium", "greetingmessage", "help", "invite", "invoke", "logging",
-    "loggingplus", "new", "partners", "permissions", "ping", "pingrole", "prefix", "premium",
-    "premiumassign", "premiumremove", "premiumstatus", "reply", "restart", "send", "serverinfo",
-    "setup", "sharedservers", "snippet", "snippetadd", "snippetclear", "snippetremove", "source",
-    "sql", "stats", "support", "toggle", "transferpremium", "unbanserver", "unbanuser",
-    "userinfo", "viewblacklist", "viewconfig", "viewpremium", "viewsnippet", "website",
-    "whitelist", "wipepremium",
+    "accessrole", "aclose", "acloseall", "aiprompt", "aireply", "anonymous", "areply", "asnippet",
+    "banserver", "banuser", "bash", "blacklist", "blacklistclear", "category", "close", "closeall",
+    "closingmessage", "commandonly", "confirmation", "console", "createinvite", "echo", "eval",
+    "givepremium", "greetingmessage", "help", "invite", "invoke", "logging", "loggingplus", "new",
+    "partners", "permissions", "ping", "pingrole", "prefix", "premium", "premiumassign",
+    "premiumremove", "premiumstatus", "reply", "restart", "send", "serverinfo", "setup",
+    "sharedservers", "snippet", "snippetadd", "snippetclear", "snippetremove", "source", "sql",
+    "stats", "support", "toggle", "transferpremium", "unbanserver", "unbanuser", "userinfo",
+    "viewblacklist", "viewconfig", "viewpremium", "viewsnippet", "website", "whitelist",
+    "wipepremium",
 }  # fmt: skip
 
 
@@ -149,6 +149,19 @@ async def test_slash_command_payload_is_valid(h: Any) -> None:
         assert name not in names
 
 
+async def test_slash_commands_are_not_registered_when_disabled(h: Any, monkeypatch: Any) -> None:
+    monkeypatch.setenv("SLASH_COMMANDS", "")
+    monkeypatch.setenv("MAIN_SERVER", "5")
+
+    assert await h.bot.sync_slash_commands() is False
+    assert not h.http.find("PUT")
+    assert "slash_commands_hash" not in h.redis.kv
+    assert "slash_commands_hash:guild" not in h.redis.kv
+
+    assert await h.bot.sync_slash_commands(force=True) is True
+    assert len(h.http.find("PUT")) == 2
+
+
 async def test_restricted_slash_command_payload(h: Any) -> None:
     from utils import tools
 
@@ -156,7 +169,7 @@ async def test_restricted_slash_command_payload(h: Any) -> None:
     names = [x["name"] for x in payload]
 
     assert names == sorted(names)
-    assert len(names) == 15
+    assert len(names) == 16
     assert "eval" in names and "restart" in names and "setup" not in names
 
     for entry in payload:

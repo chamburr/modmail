@@ -250,7 +250,15 @@ class ModMail(commands.AutoShardedBot):
         )
         return completion.choices[0].message.content
 
+    @property
+    def slash_commands_enabled(self) -> bool:
+        return (self.config.SLASH_COMMANDS or "").lower() == "true"
+
     async def sync_slash_commands(self, force: bool = False) -> bool:
+        if not force and not self.slash_commands_enabled:
+            log.info("Slash commands are disabled, skipping registration.")
+            return False
+
         client_id = int(self.config.BOT_CLIENT_ID)
         scopes = [("slash_commands_hash", None, tools.build_slash_commands(self))]
 
