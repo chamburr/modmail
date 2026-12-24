@@ -252,8 +252,7 @@ async def test_help_autocomplete(h: Any) -> None:
 async def test_whitelist_autocomplete(h: Any) -> None:
     h.setup_guild()
     h.db.set_data(GUILD_ID, blacklist=[USER_ID, 123])
-    choices = await h.autocomplete("whitelist", "target", "", user=MOD_ID)
-    assert sorted(x["value"] for x in choices) == sorted([str(USER_ID), "123"])
+    assert await h.autocomplete("whitelist", "target", "", user=MOD_ID) == []
 
     await h.interaction("whitelist", {"target": str(USER_ID)}, user=MOD_ID)
     assert h.db.data[GUILD_ID]["blacklist"] == [123]
@@ -267,10 +266,11 @@ async def test_role_blacklist_options(h: Any) -> None:
 
     h.db.set_data(GUILD_ID, blacklistrole=[PING_ROLE, 456])
     choices = await h.autocomplete("whitelist", "target", "", user=MOD_ID)
-    assert sorted((x["name"], x["value"]) for x in choices) == [
-        ("456", "456"),
-        (f"@Pingable ({PING_ROLE})", str(PING_ROLE)),
-    ]
+    assert choices == [{"name": f"@Pingable ({PING_ROLE})", "value": str(PING_ROLE)}]
+
+    target = slash_options(h, "blacklistclear")["target"]
+    assert target["required"] is True
+    assert [x["value"] for x in target["choices"]] == ["users", "roles"]
 
     await h.interaction("whitelist", {"target": str(PING_ROLE)}, user=MOD_ID)
     assert h.db.data[GUILD_ID]["blacklistrole"] == [456]

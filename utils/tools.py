@@ -209,16 +209,11 @@ async def autocomplete(
 
         choices = [(x[0], x[0]) for x in res]
     elif source == "blacklist" and guild_id:
-        for identifier in (await get_data(bot, guild_id))[9]:
-            cached = await bot.get_user(identifier)
-            name = f"{cached.name} ({identifier})" if cached else str(identifier)
-            choices.append((name, str(identifier)))
-
         guild = await bot.get_guild(guild_id)
         for identifier in (await get_data(bot, guild_id))[14]:
             role = await guild.get_role(identifier) if guild else None
-            name = f"@{role.name} ({identifier})" if role else str(identifier)
-            choices.append((name, str(identifier)))
+            if role:
+                choices.append((f"@{role.name} ({identifier})", str(identifier)))
     elif source in ["premium", "server"]:
         guilds: list[int] = []
 

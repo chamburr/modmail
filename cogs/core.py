@@ -21,6 +21,14 @@ from utils.converters import RoleConverter, UserConverter
 log = logging.getLogger(__name__)
 
 
+def blacklistclear_confirm(args: str) -> str | None:
+    target = args.strip('"').lower()
+    if target not in ["users", "roles"]:
+        return None
+
+    return f"This will remove every {target[:-1]} from the blacklist."
+
+
 class Core(commands.Cog):
     def __init__(self, bot: ModMail) -> None:
         self.bot = bot
@@ -586,8 +594,8 @@ class Core(commands.Cog):
             "options": {
                 "target": {
                     "type": 3,
-                    "description": "The user or role to whitelist. Leave empty for the current "
-                    "ticket.",
+                    "description": "A blacklisted role, or a user's ID (users are not listed). "
+                    "Leave empty for the current ticket.",
                     "autocomplete": "blacklist",
                 },
                 "check": {"hidden": True},
@@ -626,20 +634,31 @@ class Core(commands.Cog):
     @checks.is_mod()
     @commands.guild_only()
     @commands.command(
-        description="Remove all users and roles from the blacklist.",
-        usage="blacklistclear",
-        extras={"confirm": "This will remove every user and role from the blacklist."},
+        description="Remove all users or all roles from the blacklist.",
+        usage="blacklistclear <users|roles>",
+        extras={
+            "confirm": blacklistclear_confirm,
+            "options": {
+                "target": {
+                    "description": "Whether to clear the blacklisted users or roles.",
+                    "choices": [
+                        {"name": "Users", "value": "users"},
+                        {"name": "Roles", "value": "roles"},
+                    ],
+                }
+            },
+        },
     )
-    async def blacklistclear(self, ctx: Context) -> None:
-        async with self.bot.pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE data SET blacklist=$1, blacklistrole=$2 WHERE guild=$3",
-                [],
-                [],
-                ctx.guild.id,
-            )
+    async def blacklistclear(self, ctx: Context, target: str) -> None:
+        target = target.lower()
+        if target not in ["users", "roles"]:
+            raise commands.BadArgument("The target must be either users or roles.")
 
-        await ctx.send(Embed("The blacklist is cleared successfully."))
+        column = "blacklist" if target == "users" else "blacklistrole"
+        async with self.bot.pool.acquire() as conn:
+            await conn.execute(f"UPDATE data SET {column}=$1 WHERE guild=$2", [], ctx.guild.id)
+
+        await ctx.send(Embed(f"The blacklisted {target} are cleared successfully."))
 
     @checks.in_database()
     @checks.is_mod()

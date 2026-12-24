@@ -1036,11 +1036,14 @@ async def test_blacklist_by_argument(h: Any) -> None:
     await h.guild_message(f"=unblock <@!{USER_ID}>", author=MOD_ID)
     assert h.db.data[GUILD_ID]["blacklist"] == [OWNER_ID]
 
-    await h.guild_message("=blacklistclear", author=MOD_ID)
+    h.db.set_data(GUILD_ID, blacklistrole=[PING_ROLE])
+    await h.guild_message("=blacklistclear users", author=MOD_ID)
+    assert h.find_embed(contains="This will remove every user from the blacklist.")
     assert h.db.data[GUILD_ID]["blacklist"] == [OWNER_ID]
     await h.confirm(user=MOD_ID)
     assert h.db.data[GUILD_ID]["blacklist"] == []
-    assert h.find_embed(contains="The blacklist is cleared successfully.")
+    assert h.db.data[GUILD_ID]["blacklistrole"] == [PING_ROLE]
+    assert h.find_embed(contains="The blacklisted users are cleared successfully.")
 
 
 async def test_blacklist_errors(h: Any) -> None:
@@ -1102,10 +1105,20 @@ async def test_blacklist_roles(h: Any) -> None:
     assert h.find_embed(contains="The role is whitelisted successfully.")
 
     h.db.set_data(GUILD_ID, blacklistrole=[PING_ROLE])
-    await h.guild_message("=blacklistclear", author=MOD_ID)
+    await h.guild_message("=blacklistclear roles", author=MOD_ID)
+    assert h.find_embed(contains="This will remove every role from the blacklist.")
     await h.confirm(user=MOD_ID)
     assert h.db.data[GUILD_ID]["blacklistrole"] == []
-    assert h.db.data[GUILD_ID]["blacklist"] == []
+    assert h.db.data[GUILD_ID]["blacklist"] == [USER_ID]
+    assert h.find_embed(contains="The blacklisted roles are cleared successfully.")
+
+    h.http.calls.clear()
+    await h.guild_message("=blacklistclear everything", author=MOD_ID)
+    assert not h.has_embed(title="Confirmation")
+    assert h.db.data[GUILD_ID]["blacklist"] == [USER_ID]
+
+    await h.interaction("blacklistclear", {"target": "users"}, user=MOD_ID)
+    assert h.find_embed(contains="This will remove every user from the blacklist.")
 
 
 @pytest.mark.parametrize(

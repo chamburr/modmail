@@ -180,7 +180,9 @@ whitelist the user of the current ticket.
 
 ## blacklistclear
 
-Remove all users and roles from the blacklist.
+Remove all users or all roles from the blacklist.
+
+- Usage: `<users|roles>`
 
 ## viewblacklist
 
