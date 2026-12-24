@@ -9,6 +9,7 @@ from conftest import (
     GUILD_ID,
     MOD_ID,
     OWNER_ID,
+    PING_ROLE,
     TICKET_CH,
     USER_ID,
     custom_ids,
@@ -55,7 +56,7 @@ async def test_channel_option(h: Any) -> None:
 async def test_user_options(h: Any) -> None:
     assert slash_options(h, "userinfo")["member"]["type"] == 6
     assert slash_options(h, "permissions")["member"]["type"] == 6
-    assert slash_options(h, "blacklist")["users"]["type"] == 6
+    assert slash_options(h, "blacklist")["target"]["type"] == 9
     assert slash_options(h, "banuser")["user"]["type"] == 6
     assert slash_options(h, "transferpremium")["other"]["type"] == 6
 
@@ -73,8 +74,8 @@ async def test_role_lists_stay_strings(h: Any) -> None:
 
 async def test_internal_parameters_are_hidden(h: Any) -> None:
     assert list(slash_options(h, "accessrole")) == ["roles"]
-    assert list(slash_options(h, "blacklist")) == ["users"]
-    assert list(slash_options(h, "whitelist")) == ["users"]
+    assert list(slash_options(h, "blacklist")) == ["target"]
+    assert list(slash_options(h, "whitelist")) == ["target"]
 
 
 async def test_choices_booleans_and_limits(h: Any) -> None:
@@ -91,8 +92,8 @@ async def test_autocomplete_options(h: Any) -> None:
         assert slash_options(h, "snippet", name)["name"]["autocomplete"] is True
     assert slash_options(h, "snippet", "edit")["name"]["required"] is True
     assert slash_options(h, "help")["command"]["autocomplete"] is True
-    assert slash_options(h, "whitelist")["users"]["autocomplete"] is True
-    assert slash_options(h, "whitelist")["users"]["type"] == 3
+    assert slash_options(h, "whitelist")["target"]["autocomplete"] is True
+    assert slash_options(h, "whitelist")["target"]["type"] == 3
     assert slash_options(h, "send")["guild"]["autocomplete"] is True
     assert slash_options(h, "premium", "remove")["guild"]["autocomplete"] is True
 
@@ -147,7 +148,7 @@ async def test_logging_with_channel_option(h: Any) -> None:
 
 async def test_user_option_value(h: Any) -> None:
     h.setup_guild()
-    await h.interaction("blacklist", {"users": str(USER_ID)}, user=MOD_ID, types={"users": 6})
+    await h.interaction("blacklist", {"target": str(USER_ID)}, user=MOD_ID, types={"target": 6})
     assert h.db.data[GUILD_ID]["blacklist"] == [USER_ID]
 
 
@@ -251,11 +252,28 @@ async def test_help_autocomplete(h: Any) -> None:
 async def test_whitelist_autocomplete(h: Any) -> None:
     h.setup_guild()
     h.db.set_data(GUILD_ID, blacklist=[USER_ID, 123])
-    choices = await h.autocomplete("whitelist", "users", "", user=MOD_ID)
+    choices = await h.autocomplete("whitelist", "target", "", user=MOD_ID)
     assert sorted(x["value"] for x in choices) == sorted([str(USER_ID), "123"])
 
-    await h.interaction("whitelist", {"users": str(USER_ID)}, user=MOD_ID)
+    await h.interaction("whitelist", {"target": str(USER_ID)}, user=MOD_ID)
     assert h.db.data[GUILD_ID]["blacklist"] == [123]
+
+
+async def test_role_blacklist_options(h: Any) -> None:
+    h.setup_guild()
+    await h.interaction("blacklist", {"target": str(PING_ROLE)}, user=MOD_ID, types={"target": 9})
+    assert h.db.data[GUILD_ID]["blacklistrole"] == [PING_ROLE]
+    assert h.db.data[GUILD_ID]["blacklist"] == []
+
+    h.db.set_data(GUILD_ID, blacklistrole=[PING_ROLE, 456])
+    choices = await h.autocomplete("whitelist", "target", "", user=MOD_ID)
+    assert sorted((x["name"], x["value"]) for x in choices) == [
+        ("456", "456"),
+        (f"@Pingable ({PING_ROLE})", str(PING_ROLE)),
+    ]
+
+    await h.interaction("whitelist", {"target": str(PING_ROLE)}, user=MOD_ID)
+    assert h.db.data[GUILD_ID]["blacklistrole"] == [456]
 
 
 async def test_premium_remove_autocomplete(h: Any) -> None:

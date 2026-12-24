@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import logging
 import time
 import typing
@@ -211,6 +212,12 @@ async def autocomplete(
         for identifier in (await get_data(bot, guild_id))[9]:
             cached = await bot.get_user(identifier)
             name = f"{cached.name} ({identifier})" if cached else str(identifier)
+            choices.append((name, str(identifier)))
+
+        guild = await bot.get_guild(guild_id)
+        for identifier in (await get_data(bot, guild_id))[14]:
+            role = await guild.get_role(identifier) if guild else None
+            name = f"@{role.name} ({identifier})" if role else str(identifier)
             choices.append((name, str(identifier)))
     elif source in ["premium", "server"]:
         guilds: list[int] = []
@@ -496,8 +503,8 @@ async def get_data(bot: ModMail, guild: int) -> Any:
             return res
 
         return await conn.fetchrow(
-            "INSERT INTO data VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) "
-            "RETURNING *",
+            "INSERT INTO data VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, "
+            "$15, $16) RETURNING *",
             guild,
             None,
             None,
@@ -512,7 +519,17 @@ async def get_data(bot: ModMail, guild: int) -> Any:
             False,
             None,
             None,
+            [],
+            False,
         )
+
+
+def is_blacklisted(data: Any, user_id: int, roles: typing.Iterable[int | str]) -> bool:
+    return user_id in data[9] or any(int(role) in data[14] for role in roles)
+
+
+def is_timeout_blocked(data: Any, until: datetime.datetime | None) -> bool:
+    return data[15] is True and until is not None and discord.utils.utcnow() < until
 
 
 async def can_view_logs(bot: ModMail, channel_id: int, user_id: int | None) -> bool:

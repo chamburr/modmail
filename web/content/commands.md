@@ -50,6 +50,13 @@ Toggle whether commands are required to reply to a ticket.
 - Usage: `[enabled]`
 - Alias: commandrequired
 
+## blocktimeout
+
+Toggle whether timed out members are blocked from messaging ModMail.
+
+- Usage: `[enabled]`
+- Alias: timeoutblock
+
 ## greetingmessage
 
 Set or clear the message that is sent when a new ticket is opened. Tags \`{username}\`, \`{userid}\`
@@ -157,23 +164,23 @@ Close all of the channels anonymously.
 
 ## blacklist
 
-Blacklist users to prevent them from creating tickets. If no users are provided, this will blacklist
-the user of the current ticket.
+Blacklist a user or role to prevent them from creating tickets. If nothing is provided, this will
+blacklist the user of the current ticket.
 
-- Usage: `[users]`
+- Usage: `[users or roles]`
 - Alias: block
 
 ## whitelist
 
-Whitelist users to allow them to create tickets. If no users are provided, this will whitelist the
-user of the current ticket.
+Whitelist a user or role to allow them to create tickets. If nothing is provided, this will
+whitelist the user of the current ticket.
 
-- Usage: `[users]`
+- Usage: `[users or roles]`
 - Alias: unblock
 
 ## blacklistclear
 
-Remove all users from the blacklist.
+Remove all users and roles from the blacklist.
 
 ## viewblacklist
 

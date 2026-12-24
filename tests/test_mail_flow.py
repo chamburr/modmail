@@ -27,6 +27,8 @@ from conftest import (
 )
 
 TOPIC = f"ModMail Channel {USER_ID} {DM_CH} (Please do not change this)"
+FUTURE = "2099-01-01T00:00:00+00:00"
+PAST = "2020-01-01T00:00:00+00:00"
 
 
 def bot_embed_message(channel: int, message_id: int, **embed: Any) -> dict[str, Any]:
@@ -529,6 +531,8 @@ async def test_user_roles_listed_on_new_ticket(h: Any, monkeypatch: pytest.Monke
         ("left", "You are not in that server, and the message is not sent."),
         ("no_category", "A ModMail category is not found."),
         ("blacklisted", "That server has blacklisted you from sending a message there."),
+        ("role_blacklisted", "That server has blacklisted you from sending a message there."),
+        ("timed_out", "You are timed out in that server and cannot send a message there."),
         ("disabled", "on holiday"),
         ("disabled_no_reason", "No reason was provided."),
         ("channel_limit", "maximum number of active tickets"),
@@ -547,6 +551,12 @@ async def test_ticket_cannot_be_created(
         del h.redis.kv[f"channel:{CATEGORY_CH}"]
     elif case == "blacklisted":
         h.db.set_data(GUILD_ID, blacklist=[USER_ID])
+    elif case == "role_blacklisted":
+        h.db.set_data(GUILD_ID, blacklistrole=[PING_ROLE])
+        h.http.members[(GUILD_ID, USER_ID)]["roles"] = [str(PING_ROLE)]
+    elif case == "timed_out":
+        h.db.set_data(GUILD_ID, blocktimeout=True)
+        h.http.members[(GUILD_ID, USER_ID)]["communication_disabled_until"] = FUTURE
     elif case == "disabled":
         h.db.set_data(GUILD_ID, toggle="on holiday")
     elif case == "disabled_no_reason":
@@ -765,6 +775,7 @@ async def test_reply_checks(h: Any) -> None:
         ("left", "The user was not found. Use `=close [reason]` to close this channel."),
         ("dms_closed", "The message could not be sent."),
         ("blacklisted", "That user is blacklisted from sending a message here."),
+        ("role_blacklisted", "That user has a blacklisted role and cannot be sent a message here."),
     ],
 )
 async def test_staff_message_cannot_be_delivered(h: Any, case: str, expected: str) -> None:
@@ -779,6 +790,9 @@ async def test_staff_message_cannot_be_delivered(h: Any, case: str, expected: st
         )
     elif case == "blacklisted":
         h.db.set_data(GUILD_ID, blacklist=[USER_ID])
+    elif case == "role_blacklisted":
+        h.db.set_data(GUILD_ID, blacklistrole=[PING_ROLE])
+        h.http.members[(GUILD_ID, USER_ID)]["roles"] = [str(PING_ROLE)]
 
     await h.guild_message("hello", author=MOD_ID, channel=TICKET_CH)
 
@@ -1002,20 +1016,22 @@ async def test_blacklist_from_ticket(h: Any) -> None:
     h.add_ticket()
     await h.guild_message("=blacklist", author=MOD_ID, channel=TICKET_CH)
     assert h.db.data[GUILD_ID]["blacklist"] == [USER_ID]
-    assert h.find_embed(contains="The user(s) are blacklisted successfully.")
+    assert h.find_embed(contains="The user is blacklisted successfully.")
 
     await h.guild_message("=whitelist", author=MOD_ID, channel=TICKET_CH)
     assert h.db.data[GUILD_ID]["blacklist"] == []
-    assert h.find_embed(contains="The user(s) are whitelisted successfully.")
+    assert h.find_embed(contains="The user is whitelisted successfully.")
 
 
 async def test_blacklist_by_argument(h: Any) -> None:
     h.setup_guild()
     await h.guild_message(f"=block {USER_ID} <@{OWNER_ID}>", author=MOD_ID)
     assert h.db.data[GUILD_ID]["blacklist"] == [USER_ID, OWNER_ID]
+    assert h.find_embed(contains="The users are blacklisted successfully.")
 
     await h.guild_message(f"=blacklist {USER_ID}", author=MOD_ID)
     assert h.db.data[GUILD_ID]["blacklist"] == [USER_ID, OWNER_ID]
+    assert h.find_embed(contains="The user is blacklisted successfully.")
 
     await h.guild_message(f"=unblock <@!{USER_ID}>", author=MOD_ID)
     assert h.db.data[GUILD_ID]["blacklist"] == [OWNER_ID]
@@ -1030,11 +1046,17 @@ async def test_blacklist_by_argument(h: Any) -> None:
 async def test_blacklist_errors(h: Any) -> None:
     h.setup_guild()
     await h.guild_message("=blacklist", author=MOD_ID)
-    assert h.find_embed(contains="You must provide users or run this command in a ticket.")
+    assert h.find_embed(
+        contains="You must provide a user or role, or run this command in a ticket."
+    )
 
     await h.guild_message(f"=blacklist {USER_ID} 12345", author=MOD_ID)
-    assert h.find_embed(contains="The user(s) are not found. Please try again.")
+    assert h.find_embed(contains="The user or role was not found. Please try again.")
     assert h.db.data[GUILD_ID]["blacklist"] == []
+
+    await h.guild_message(f"=blacklist {GUILD_ID}", author=MOD_ID)
+    assert h.find_embed(contains="The everyone role cannot be blacklisted.")
+    assert h.db.data[GUILD_ID]["blacklistrole"] == []
 
     await h.guild_message(f"=blacklist {USER_ID}", author=USER_ID)
     assert h.find_embed(contains="You do not have access to this command.")
@@ -1056,3 +1078,75 @@ async def test_viewblacklist(h: Any) -> None:
     assert len(custom_ids(h.http.sent(GENERAL_CH)[0])) == 5
     menu = h.menu(GENERAL_CH, h.last_message_id(GENERAL_CH))
     assert len(menu["data"]["all_pages"]) == 2
+
+
+async def test_blacklist_roles(h: Any) -> None:
+    h.setup_guild()
+    await h.guild_message(f"=blacklist <@&{PING_ROLE}>", author=MOD_ID)
+    assert h.db.data[GUILD_ID]["blacklistrole"] == [PING_ROLE]
+    assert h.db.data[GUILD_ID]["blacklist"] == []
+    assert h.find_embed(contains="The role is blacklisted successfully.")
+
+    await h.guild_message(f"=blacklist {PING_ROLE} {USER_ID}", author=MOD_ID)
+    assert h.db.data[GUILD_ID]["blacklistrole"] == [PING_ROLE]
+    assert h.db.data[GUILD_ID]["blacklist"] == [USER_ID]
+    assert h.find_embed(contains="The user and role are blacklisted successfully.")
+
+    await h.guild_message("=viewblacklist", author=MOD_ID)
+    embed = h.find_embed(title="Blacklist")
+    assert embed["description"] == f"<@&{PING_ROLE}> ({PING_ROLE})\n<@{USER_ID}> ({USER_ID})"
+
+    await h.guild_message("=whitelist Pingable", author=MOD_ID)
+    assert h.db.data[GUILD_ID]["blacklistrole"] == []
+    assert h.db.data[GUILD_ID]["blacklist"] == [USER_ID]
+    assert h.find_embed(contains="The role is whitelisted successfully.")
+
+    h.db.set_data(GUILD_ID, blacklistrole=[PING_ROLE])
+    await h.guild_message("=blacklistclear", author=MOD_ID)
+    await h.confirm(user=MOD_ID)
+    assert h.db.data[GUILD_ID]["blacklistrole"] == []
+    assert h.db.data[GUILD_ID]["blacklist"] == []
+
+
+@pytest.mark.parametrize(
+    "enabled, until",
+    [(False, FUTURE), (True, PAST), (True, None)],
+)
+async def test_timeout_does_not_block(
+    h: Any, monkeypatch: pytest.MonkeyPatch, enabled: bool, until: str | None
+) -> None:
+    monkeypatch.setenv("DEFAULT_SERVER", str(GUILD_ID))
+    h.setup_guild()
+    h.db.set_data(GUILD_ID, blocktimeout=enabled)
+    h.http.members[(GUILD_ID, USER_ID)]["communication_disabled_until"] = until
+
+    await h.dm_message("hello")
+
+    assert h.has_embed(title="Message Sent")
+
+
+async def test_timed_out_user_cannot_use_existing_ticket(
+    h: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEFAULT_SERVER", str(GUILD_ID))
+    h.setup_guild()
+    h.add_ticket()
+    h.db.set_data(GUILD_ID, blocktimeout=True)
+    h.http.members[(GUILD_ID, USER_ID)]["communication_disabled_until"] = FUTURE
+
+    await h.dm_message("hello")
+
+    assert h.find_embed(contains="You are timed out in that server")
+    assert not h.has_embed(title="Message Sent")
+    assert not h.http.sent(TICKET_CH)
+
+
+async def test_staff_can_reply_to_timed_out_user(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    h.db.set_data(GUILD_ID, blocktimeout=True)
+    h.http.members[(GUILD_ID, USER_ID)]["communication_disabled_until"] = FUTURE
+
+    await h.guild_message("hello", author=MOD_ID, channel=TICKET_CH)
+
+    assert h.find_embed(title="Message Received", channel=DM_CH)
