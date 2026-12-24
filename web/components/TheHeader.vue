@@ -66,7 +66,26 @@
         </a>
       </li>
     </ul>
-    <ul class="navbar-nav ml-auto mt-3 mt-lg-0">
+    <ul class="navbar-nav align-items-lg-center ml-auto mt-3 mt-lg-0">
+      <li v-if="user.id">
+        <NuxtLink
+          class="nav-link d-block font-weight-bolder py-2 mr-3"
+          to="/logout"
+          :title="`Logged in as ${user.username}`"
+          @click.native="closeMenu"
+        >
+          <span>Log out</span>
+        </NuxtLink>
+      </li>
+      <li v-else>
+        <NuxtLink
+          class="nav-link d-block font-weight-bolder py-2 mr-3"
+          :to="loginPath"
+          @click.native="closeMenu"
+        >
+          <span>Log in</span>
+        </NuxtLink>
+      </li>
       <li>
         <a target="_blank" href="/invite" @click="closeMenu">
           <BaseButton type="primary">Add to Discord</BaseButton>
@@ -83,6 +102,16 @@ export default {
     transparent: {
       type: Boolean,
       default: false,
+    },
+  },
+  computed: {
+    user() {
+      return this.$store.getters['user/get']
+    },
+    loginPath() {
+      const skip = ['/login', '/logout', '/callback']
+      const redirect = skip.includes(this.$route.path) ? '/' : this.$route.fullPath
+      return { path: '/login', query: { redirect } }
     },
   },
   watch: {

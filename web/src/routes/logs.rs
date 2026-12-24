@@ -1,4 +1,5 @@
 use crate::{
+    auth::User,
     routes::{ApiResponse, ApiResult},
     CONFIG,
 };
@@ -10,7 +11,8 @@ use actix_web::{
 use futures::Future;
 use lazy_static::lazy_static;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::num::ParseIntError;
 use tokio::runtime::Runtime;
 use twilight_http::Client;
@@ -46,8 +48,49 @@ pub struct Entry {
     pub attachments: Vec<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct Access {
+    allowed: bool,
+}
+
+async fn check_access(channel: u64, user: Option<&User>) -> ApiResult<()> {
+    let body = json!({
+        "channel": channel.to_string(),
+        "user": user.map(|user| user.id.clone()),
+    });
+
+    let response = block(move || {
+        reqwest::blocking::Client::new()
+            .post(format!(
+                "http://{}:{}/access",
+                CONFIG.bot_api_host, CONFIG.bot_api_port
+            ))
+            .json(&body)
+            .send()
+    })
+    .await?;
+
+    if response.status() != 200 {
+        return Err(ApiResponse::internal_server_error().into());
+    }
+
+    let access: Access = block(move || response.json()).await?;
+
+    if access.allowed {
+        Ok(())
+    } else if user.is_some() {
+        Err(ApiResponse::forbidden()
+            .message("You do not have access to this log.")
+            .into())
+    } else {
+        Err(ApiResponse::unauthorized()
+            .message("Please log in to view this log.")
+            .into())
+    }
+}
+
 #[get("/{id}")]
-pub async fn get_log(Path(id): Path<String>) -> ApiResult<ApiResponse> {
+pub async fn get_log(Path(id): Path<String>, user: Option<User>) -> ApiResult<ApiResponse> {
     let ids = id
         .split('-')
         .map(|item| u64::from_str_radix(item, 16))
@@ -57,6 +100,8 @@ pub async fn get_log(Path(id): Path<String>) -> ApiResult<ApiResponse> {
     if ids.len() != 3 {
         return ApiResponse::not_found().finish();
     }
+
+    check_access(ids[0], user.as_ref()).await?;
 
     let attachment = block_on(CLIENT.message(ChannelId(ids[0]), MessageId(ids[1])))
         .await?

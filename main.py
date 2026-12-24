@@ -302,6 +302,20 @@ class Main:
             body = await request.json()
             self.loop.create_task(self.user_select_handler(body))
             return web.Response(body='{"status":"Ok"}', content_type="application/json")
+        elif request.method == "POST" and request.path == "/access":
+            try:
+                body = await request.json()
+                channel = int(body["channel"])
+                user = None if body.get("user") is None else int(body["user"])
+            except (KeyError, TypeError, ValueError):
+                return web.Response(
+                    status=400, body='{"status":"Bad Request"}', content_type="application/json"
+                )
+
+            allowed = await tools.can_view_logs(self.bot, channel, user)
+            return web.Response(
+                body=orjson.dumps({"allowed": allowed}), content_type="application/json"
+            )
 
         return web.Response(
             status=404, body='{"status":"Not Found"}', content_type="application/json"
