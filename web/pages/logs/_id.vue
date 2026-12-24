@@ -1,7 +1,7 @@
 <template>
   <div>
     <Heading title="Logs">
-      The beautiful ModMail chat log viewer. All timestamps represent UTC time zone.
+      The beautiful ModMail chat log viewer. All timestamps are shown in your local time zone.
     </Heading>
     <Card>
       <Card
@@ -15,7 +15,7 @@
           <span :class="`log-${element.role.toLowerCase()}`">
             {{ element.username }}{{ element.discriminator && `#${element.discriminator}` }}
           </span>
-          <span class="text-muted">{{ element.timestamp }}</span>
+          <span class="text-muted">{{ localTime(element.timestamp) }}</span>
         </template>
         {{ element.message }}
         <div v-if="element.attachments.length !== 0" class="row mt-2">
@@ -55,10 +55,25 @@ export default {
       }),
     }
   },
+  data() {
+    return {
+      mounted: false,
+    }
+  },
   head: {
     title: 'Logs',
   },
+  mounted() {
+    this.mounted = true
+  },
   methods: {
+    localTime(timestamp) {
+      const date = new Date(`${timestamp.replace(' ', 'T')}Z`)
+      if (!this.mounted || isNaN(date)) {
+        return timestamp
+      }
+      return date.toLocaleString()
+    },
     supportedAttachments(elements) {
       const supported = ['bmp', 'gif', 'jpg', 'jpeg', 'png']
       return elements.filter(element =>
