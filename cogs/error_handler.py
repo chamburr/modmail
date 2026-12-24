@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import logging
 import traceback
 
@@ -5,6 +7,8 @@ import discord
 
 from discord.ext import commands
 
+from classes.bot import ModMail
+from classes.context import Context
 from classes.embed import ErrorEmbed
 from utils import tools
 
@@ -12,11 +16,28 @@ log = logging.getLogger(__name__)
 
 
 class ErrorHandler(commands.Cog):
-    def __init__(self, bot):
+    def __init__(self, bot: ModMail) -> None:
         self.bot = bot
         bot.on_command_error = self._on_command_error
 
-    async def _on_command_error(self, ctx, error, bypass=False):
+    async def _on_command_error(
+        self, ctx: Context, error: commands.CommandError, bypass: bool = False
+    ) -> None:
+        try:
+            await self._handle_command_error(ctx, error, bypass)
+        finally:
+            if isinstance(ctx, Context):
+                await ctx.finish_interaction("The command could not be executed.")
+
+    def _report_hint(self) -> str:
+        if self.bot.config.SUPPORT_SERVER:
+            return "Please report this in the support server."
+
+        return "Please report this to the bot owner."
+
+    async def _handle_command_error(
+        self, ctx: Context, error: commands.CommandError, bypass: bool = False
+    ) -> None:
         if (
             hasattr(ctx.command, "on_error")
             or (ctx.command and hasattr(ctx.cog, f"_{ctx.command.cog_name}__error"))
@@ -40,12 +61,15 @@ class ErrorHandler(commands.Cog):
         elif isinstance(error, commands.MissingRequiredArgument) or isinstance(
             error, commands.BadArgument
         ):
-            embed = ErrorEmbed(
-                "Invalid Arguments",
-                "Please check the usage below or join the support server with "
-                f"`{ctx.prefix}support` if you don't know what went wrong.",
-            )
-            usage = "\n".join([ctx.prefix + x.strip() for x in ctx.command.usage.split("\n")])
+            description = "Please check the usage below."
+            if self.bot.config.SUPPORT_SERVER:
+                description = (
+                    "Please check the usage below or join the support server with "
+                    f"`{ctx.prefix}support` if you don't know what went wrong."
+                )
+
+            embed = ErrorEmbed("Invalid Arguments", description)
+            usage = tools.format_usage(ctx.prefix, ctx.command)
             embed.add_field("Usage", f"```{usage}```")
             await ctx.send(embed)
         elif isinstance(error, commands.NotOwner):
@@ -57,7 +81,7 @@ class ErrorHandler(commands.Cog):
                 ErrorEmbed(
                     "Permission Denied",
                     "You do not have permission to use this command. Permissions needed: "
-                    f"{', '.join([tools.perm_format(x) for x in error.missing_perms])}.",
+                    f"{', '.join([tools.perm_format(x) for x in error.missing_permissions])}.",
                 )
             )
         elif isinstance(error, commands.BotMissingPermissions):
@@ -65,14 +89,14 @@ class ErrorHandler(commands.Cog):
                 ErrorEmbed(
                     "Bot Missing Permissions",
                     "Bot is missing permissions to perform that action. Permissions needed: "
-                    f"{', '.join([tools.perm_format(x) for x in error.missing_perms])}.",
+                    f"{', '.join([tools.perm_format(x) for x in error.missing_permissions])}.",
                 )
             )
         elif isinstance(error, discord.HTTPException):
             await ctx.send(
                 ErrorEmbed(
                     "Unknown HTTP Exception",
-                    f"Please report this in the support server.\n```{error.text}````",
+                    f"{self._report_hint()}\n```{error.text}````",
                 )
             )
         elif isinstance(error, commands.CommandInvokeError):
@@ -85,7 +109,7 @@ class ErrorHandler(commands.Cog):
                 await ctx.send(
                     ErrorEmbed(
                         "Unknown Error",
-                        "Please report this in the support server.\n"
+                        f"{self._report_hint()}\n"
                         f"```{error.original.__class__.__name__}: {error.original}```",
                     )
                 )
@@ -93,5 +117,5 @@ class ErrorHandler(commands.Cog):
                 pass
 
 
-def setup(bot):
-    bot.add_cog(ErrorHandler(bot))
+async def setup(bot: ModMail) -> None:
+    await bot.add_cog(ErrorHandler(bot))

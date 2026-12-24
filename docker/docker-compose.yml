@@ -41,7 +41,7 @@ services:
       - API_HOST=0.0.0.0
       - API_PORT=6001
       - API_WORKERS=1
-      - API_SECRET=supersecret
+      - API_SECRET=${API_SECRET}
       - BOT_API_HOST=bot
       - BOT_API_PORT=6002
     depends_on:
@@ -62,7 +62,8 @@ services:
       - DEFAULT_PREFIX=${DEFAULT_PREFIX}
       - DEFAULT_SERVER=${DEFAULT_SERVER}
       - BOT_CLUSTERS=1
-      - MAIN_SERVER=
+      - MAIN_SERVER=${MAIN_SERVER:-}
+      - SUPPORT_SERVER=${SUPPORT_SERVER:-}
       - OWNER_USERS=${OWNER_USERS}
       - ADMIN_USERS=${ADMIN_USERS}
       - PREMIUM1_ROLE=0

@@ -1,3 +1,5 @@
 black==24.1.1
 flake8==7.0.0
 isort==5.13.2
+pytest>=8.0
+pytest-asyncio>=0.23
