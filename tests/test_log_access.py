@@ -40,10 +40,3 @@ async def test_can_view_logs_follows_access_roles(h: Any) -> None:
 async def test_can_view_logs_unknown_channel(h: Any) -> None:
     h.setup_guild()
     assert await tools.can_view_logs(h.bot, 1, OWNER_ID) is False
-
-
-async def test_can_view_logs_public(h: Any) -> None:
-    h.setup_guild()
-    h.db.set_data(GUILD_ID, publiclogs=True)
-    assert await tools.can_view_logs(h.bot, LOG_CH, None) is True
-    assert await tools.can_view_logs(h.bot, LOG_CH, USER_ID) is True

@@ -68,11 +68,6 @@ summary, and enabled without AI summary.
 
 - Alias: advancedlogging, advancedlogs
 
-## publiclogs
-
-Toggle whether message log links can be viewed by anyone with the link. When disabled, only
-administrators and users with an access role can view them.
-
 ## anonymous
 
 Toggle default anonymous messages.

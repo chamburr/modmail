@@ -419,28 +419,6 @@ class Configuration(commands.Cog):
     @checks.has_permissions(administrator=True)
     @commands.guild_only()
     @commands.command(
-        description="Toggle whether message log links can be viewed by anyone with the link. "
-        "When disabled, only administrators and users with an access role can view them.",
-        usage="publiclogs",
-    )
-    async def publiclogs(self, ctx: Context) -> None:
-        data = await tools.get_data(self.bot, ctx.guild.id)
-
-        async with self.bot.pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE data SET publiclogs=$1 WHERE guild=$2",
-                True if data[14] is False else False,
-                ctx.guild.id,
-            )
-
-        await ctx.send(
-            Embed(f"Public log links are {'enabled' if data[14] is False else 'disabled'}.")
-        )
-
-    @checks.in_database()
-    @checks.has_permissions(administrator=True)
-    @commands.guild_only()
-    @commands.command(
         description="Toggle whether tickets can be created, optionally with reason if disabling.",
         aliases=["enable", "disable"],
         usage="toggle [reason]",
@@ -530,7 +508,6 @@ class Configuration(commands.Cog):
         embed.add_field("Ping Roles", "*Not set*" if len(ping) == 0 else " ".join(ping))
         embed.add_field("Logging", "*Not set*" if logging is None else f"<#{logging.id}>")
         embed.add_field("Advanced Logging", loggingplus)
-        embed.add_field("Log Links", "Public" if data[14] is True else "Restricted to access roles")
         embed.add_field("Anonymous Messaging", "Enabled" if data[10] is True else "Disabled")
         embed.add_field("Command Only", "Enabled" if data[11] is True else "Disabled")
         embed.add_field("Ticket Creation", "Enabled" if toggle is None else f"Disabled ({toggle})")
