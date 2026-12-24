@@ -21,7 +21,8 @@ for them. Otherwise, a new category is created with the given name, or ModMail b
 
 ## accessrole
 
-Set or clear the roles that have access to ticket related commands and replying to tickets.
+Set or clear the roles that have access to ticket related commands and replying to tickets. These
+roles, along with administrators, can also view message log links.
 
 - Usage: `[roles]`
 - Alias: modrole, supportrole

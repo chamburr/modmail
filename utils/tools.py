@@ -342,6 +342,26 @@ async def get_data(bot: ModMail, guild: int) -> Any:
         )
 
 
+async def can_view_logs(bot: ModMail, channel_id: int, user_id: int | None) -> bool:
+    channel = await bot.get_channel(channel_id)
+    guild = getattr(channel, "guild", None)
+    if guild is None or user_id is None:
+        return False
+
+    member = await guild.get_member(user_id)
+    if member is None:
+        try:
+            member = await guild.fetch_member(user_id)
+        except discord.NotFound:
+            return False
+
+    if (await member.guild_permissions()).administrator:
+        return True
+
+    data = await get_data(bot, guild.id)
+    return any(role in member._roles for role in data[3])
+
+
 async def get_guild_prefix(bot: ModMail, guild: Guild | None) -> str | None:
     if not guild:
         return bot.config.DEFAULT_PREFIX
