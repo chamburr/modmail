@@ -31,8 +31,11 @@ class Core(commands.Cog):
     @commands.guild_only()
     @commands.command(description="Reply to the ticket.", usage="reply <message>", aliases=["r"])
     async def reply(self, ctx: Context, *, message: str) -> None:
-        ctx.message.content = message
-        await self.bot.cogs["ModMailEvents"].send_mail_mod(ctx.message, ctx.prefix, anon=False)
+        reply = copy.copy(ctx.message)
+        reply.content = message
+        await self.bot.cogs["ModMailEvents"].send_mail_mod(
+            reply, ctx.prefix, anon=False, ctx=ctx
+        )
 
     @checks.is_modmail_channel()
     @checks.in_database()
@@ -42,8 +45,11 @@ class Core(commands.Cog):
         description="Reply to the ticket anonymously.", usage="areply <message>", aliases=["ar"]
     )
     async def areply(self, ctx: Context, *, message: str) -> None:
-        ctx.message.content = message
-        await self.bot.cogs["ModMailEvents"].send_mail_mod(ctx.message, ctx.prefix, anon=True)
+        reply = copy.copy(ctx.message)
+        reply.content = message
+        await self.bot.cogs["ModMailEvents"].send_mail_mod(
+            reply, ctx.prefix, anon=True, ctx=ctx
+        )
 
     @checks.is_modmail_channel()
     @checks.in_database()

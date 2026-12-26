@@ -58,7 +58,8 @@ async def test_use_snippet(h: Any) -> None:
     assert dm["title"] == "Message Received"
     assert dm["description"] == f"Hi alice ({USER_ID}) <@{USER_ID}>"
     assert dm["author"]["name"] == "moderator"
-    assert h.http.sent(TICKET_CH)[0].embed["title"] == "Message Sent"
+    assert len(h.http.sent(DM_CH)) == 1
+    assert [x.embed["title"] for x in h.http.sent(TICKET_CH)] == ["Message Sent"]
 
 
 async def test_use_snippet_anonymously(h: Any) -> None:

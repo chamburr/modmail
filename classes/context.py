@@ -26,7 +26,7 @@ class Context(context.Context["ModMail"]):
     async def send(self, *args: Any, **kwargs: Any) -> discord.Message:
         interaction = getattr(self.message, "_interaction", None)
 
-        if interaction is not None and "file" not in kwargs and "files" not in kwargs:
+        if interaction is not None and not kwargs.get("file") and not kwargs.get("files"):
             content = args[0] if args else kwargs.get("content")
 
             if not interaction.get("responded"):
