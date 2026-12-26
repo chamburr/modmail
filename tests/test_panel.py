@@ -9,6 +9,7 @@ from conftest import (
     GUILD_ID,
     LOG_CH,
     MOD_ID,
+    PING_ROLE,
     USER_ID,
     custom_ids,
     http_error,
@@ -269,3 +270,30 @@ async def test_form_rejects_oversized_attachments(h: Any) -> None:
     assert "at most 20 MB" in followup(h)["description"]
     assert not h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")
     assert not h.http.sent()
+
+
+async def test_button_rejects_blacklisted_role(h: Any) -> None:
+    h.setup_guild()
+    h.db.set_data(GUILD_ID, blacklistrole=[PING_ROLE])
+    h.http.members[(GUILD_ID, USER_ID)]["roles"] = [str(PING_ROLE)]
+    data = await press(h)
+
+    response = h.callbacks(data)[0].body
+    assert response["data"]["flags"] == 64
+    assert "blacklisted" in response["data"]["embeds"][0]["description"]
+
+
+async def test_button_rejects_timed_out_member(h: Any) -> None:
+    h.setup_guild()
+    h.http.members[(GUILD_ID, USER_ID)][
+        "communication_disabled_until"
+    ] = "2099-01-01T00:00:00+00:00"
+    data = await press(h)
+    assert h.callbacks(data)[0].body["type"] == 9
+
+    h.db.set_data(GUILD_ID, blocktimeout=True)
+    data = await press(h)
+
+    response = h.callbacks(data)[0].body
+    assert response["data"]["flags"] == 64
+    assert "timed out" in response["data"]["embeds"][0]["description"]

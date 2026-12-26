@@ -517,6 +517,34 @@ class Configuration(commands.Cog):
 
         await ctx.send(Embed(f"Command only mode is {'enabled' if enabled else 'disabled'}."))
 
+    @checks.in_database()
+    @checks.has_permissions(administrator=True)
+    @commands.guild_only()
+    @commands.command(
+        description="Toggle whether timed out members are blocked from messaging ModMail.",
+        aliases=["timeoutblock"],
+        usage="blocktimeout [enabled]",
+        extras={
+            "options": {"enabled": {"description": "Whether to enable it. Leave empty to toggle."}}
+        },
+    )
+    async def blocktimeout(self, ctx: Context, enabled: bool | None = None) -> None:
+        data = await tools.get_data(self.bot, ctx.guild.id)
+        if enabled is None:
+            enabled = data[15] is False
+
+        async with self.bot.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE data SET blocktimeout=$1 WHERE guild=$2", enabled, ctx.guild.id
+            )
+
+        await ctx.send(
+            Embed(
+                "Timed out members are "
+                f"{'blocked from' if enabled else 'allowed to continue'} messaging ModMail."
+            )
+        )
+
     async def _text_modal(self, ctx: Context, setting: str) -> dict[str, Any]:
         _, index, title = TEXT_SETTINGS[setting]
         data = await tools.get_data(self.bot, ctx.guild.id)
@@ -778,6 +806,7 @@ class Configuration(commands.Cog):
         embed.add_field("Advanced Logging", loggingplus)
         embed.add_field("Anonymous Messaging", "Enabled" if data[10] is True else "Disabled")
         embed.add_field("Command Only", "Enabled" if data[11] is True else "Disabled")
+        embed.add_field("Block Timed Out Members", "Enabled" if data[15] is True else "Disabled")
         embed.add_field("Ticket Creation", "Enabled" if toggle is None else f"Disabled ({toggle})")
         embed.add_field("Greeting Message", "*Not set*" if greeting is None else greeting, False)
         embed.add_field("Closing Message", "*Not set*" if closing is None else closing, False)

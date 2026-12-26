@@ -496,6 +496,15 @@ async def test_toggles(h: Any) -> None:
     assert h.db.data[GUILD_ID]["commandonly"] is False
     assert h.find_embed(contains="Command only mode is disabled.")
 
+    await h.guild_message("=blocktimeout")
+    assert h.db.data[GUILD_ID]["blocktimeout"] is True
+    assert h.find_embed(contains="Timed out members are blocked from messaging ModMail.")
+    await h.guild_message("=timeoutblock")
+    assert h.db.data[GUILD_ID]["blocktimeout"] is False
+    assert h.find_embed(contains="Timed out members are allowed to continue messaging ModMail.")
+    await h.guild_message("=blocktimeout true")
+    assert h.db.data[GUILD_ID]["blocktimeout"] is True
+
     await h.guild_message("=anonymous")
     assert h.db.data[GUILD_ID]["anonymous"] is True
     assert h.find_embed(contains="Anonymous messaging is enabled.")
@@ -585,6 +594,7 @@ async def test_viewconfig(h: Any) -> None:
     assert field(embed, "Advanced Logging") == "Enabled without AI summary"
     assert field(embed, "Anonymous Messaging") == "Enabled"
     assert field(embed, "Command Only") == "Disabled"
+    assert field(embed, "Block Timed Out Members") == "Disabled"
     assert field(embed, "Ticket Creation") == "Disabled (No reason was provided.)"
     assert field(embed, "Greeting Message") == "Hello"
     assert field(embed, "Closing Message") == "*Not set*"

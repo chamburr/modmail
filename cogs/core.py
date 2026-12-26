@@ -16,9 +16,17 @@ from classes.context import Context
 from classes.embed import Embed, ErrorEmbed
 from classes.interaction import Interaction
 from utils import checks, components, tools
-from utils.converters import UserConverter
+from utils.converters import RoleConverter, UserConverter
 
 log = logging.getLogger(__name__)
+
+
+def blacklistclear_confirm(args: str) -> str | None:
+    target = args.strip('"').lower()
+    if target not in ["users", "roles"]:
+        return None
+
+    return f"This will remove every {target[:-1]} from the blacklist."
 
 
 class Core(commands.Cog):
@@ -482,18 +490,60 @@ class Core(commands.Cog):
         except discord.HTTPException:
             pass
 
+    async def _blacklist_targets(
+        self, ctx: Context, targets: list[Any] | None, check: str | None
+    ) -> tuple[list[int], list[int]] | None:
+        if targets is None:
+            targets = []
+            if tools.is_modmail_channel(ctx.channel):
+                try:
+                    targets.append(
+                        await self.bot.fetch_user(tools.get_modmail_user(ctx.channel).id)
+                    )
+                except discord.NotFound:
+                    pass
+
+        if len(targets) == 0:
+            await ctx.send(
+                ErrorEmbed("You must provide a user or role, or run this command in a ticket.")
+            )
+            return None
+
+        if check:
+            await ctx.send(ErrorEmbed("The user or role was not found. Please try again."))
+            return None
+
+        users = [x.id for x in targets if not isinstance(x, discord.Role)]
+        roles = [x.id for x in targets if isinstance(x, discord.Role)]
+
+        return users, roles
+
+    @staticmethod
+    def _blacklist_label(users: list[int], roles: list[int]) -> str:
+        parts = []
+        if users:
+            parts.append("user" if len(set(users)) == 1 else "users")
+        if roles:
+            parts.append("role" if len(set(roles)) == 1 else "roles")
+
+        verb = "is" if len(set(users)) + len(set(roles)) == 1 else "are"
+
+        return f"{' and '.join(parts)} {verb}"
+
     @checks.in_database()
     @checks.is_mod()
     @commands.guild_only()
     @commands.command(
-        description="Blacklist users to prevent them from creating tickets. If no users are "
-        "provided, this will blacklist the user of the current ticket.",
-        usage="blacklist [users]",
+        description="Blacklist a user or role to prevent them from creating tickets. If nothing "
+        "is provided, this will blacklist the user of the current ticket.",
+        usage="blacklist [users or roles]",
         aliases=["block"],
         extras={
             "options": {
-                "users": {
-                    "description": "The user to blacklist. Leave empty for the current ticket."
+                "target": {
+                    "type": 9,
+                    "description": "The user or role to blacklist. Leave empty for the current "
+                    "ticket.",
                 },
                 "check": {"hidden": True},
             }
@@ -502,51 +552,50 @@ class Core(commands.Cog):
     async def blacklist(
         self,
         ctx: Context,
-        users: commands.Greedy[UserConverter] = None,
+        target: commands.Greedy[RoleConverter | UserConverter] = None,
         *,
         check: str | None = None,
     ) -> None:
-        if users is None:
-            users = []
-            if tools.is_modmail_channel(ctx.channel):
-                try:
-                    users.append(await self.bot.fetch_user(tools.get_modmail_user(ctx.channel).id))
-                except discord.NotFound:
-                    pass
-
-        if len(users) == 0:
-            await ctx.send(ErrorEmbed("You must provide users or run this command in a ticket."))
+        targets = await self._blacklist_targets(ctx, target, check)
+        if targets is None:
             return
 
-        if check:
-            await ctx.send(ErrorEmbed("The user(s) are not found. Please try again."))
+        user_ids, role_ids = targets
+        if ctx.guild.id in role_ids:
+            await ctx.send(ErrorEmbed("The everyone role cannot be blacklisted."))
             return
 
-        blacklist = (await tools.get_data(self.bot, ctx.guild.id))[9]
-        for user in users:
-            if user.id not in blacklist:
-                blacklist.append(user.id)
+        data = await tools.get_data(self.bot, ctx.guild.id)
+        blacklist, blacklistrole = data[9], data[14]
+        blacklist.extend(x for x in dict.fromkeys(user_ids) if x not in blacklist)
+        blacklistrole.extend(x for x in dict.fromkeys(role_ids) if x not in blacklistrole)
 
         async with self.bot.pool.acquire() as conn:
             await conn.execute(
-                "UPDATE data SET blacklist=$1 WHERE guild=$2", blacklist, ctx.guild.id
+                "UPDATE data SET blacklist=$1, blacklistrole=$2 WHERE guild=$3",
+                blacklist,
+                blacklistrole,
+                ctx.guild.id,
             )
 
-        await ctx.send(Embed("The user(s) are blacklisted successfully."))
+        await ctx.send(
+            Embed(f"The {self._blacklist_label(user_ids, role_ids)} blacklisted successfully.")
+        )
 
     @checks.in_database()
     @checks.is_mod()
     @commands.guild_only()
     @commands.command(
-        description="Whitelist users to allow them to create tickets. If no users are provided, "
-        "this will whitelist the user of the current ticket.",
-        usage="whitelist [users]",
+        description="Whitelist a user or role to allow them to create tickets. If nothing is "
+        "provided, this will whitelist the user of the current ticket.",
+        usage="whitelist [users or roles]",
         aliases=["unblock"],
         extras={
             "options": {
-                "users": {
+                "target": {
                     "type": 3,
-                    "description": "The user to whitelist. Leave empty for the current ticket.",
+                    "description": "A blacklisted role, or a user's ID (users are not listed). "
+                    "Leave empty for the current ticket.",
                     "autocomplete": "blacklist",
                 },
                 "check": {"hidden": True},
@@ -556,65 +605,76 @@ class Core(commands.Cog):
     async def whitelist(
         self,
         ctx: Context,
-        users: commands.Greedy[UserConverter] = None,
+        target: commands.Greedy[RoleConverter | UserConverter] = None,
         *,
         check: str | None = None,
     ) -> None:
-        if users is None:
-            users = []
-            if tools.is_modmail_channel(ctx.channel):
-                try:
-                    users.append(await self.bot.fetch_user(tools.get_modmail_user(ctx.channel).id))
-                except discord.NotFound:
-                    pass
-
-        if len(users) == 0:
-            await ctx.send(ErrorEmbed("You must provide users or run this command in a ticket."))
+        targets = await self._blacklist_targets(ctx, target, check)
+        if targets is None:
             return
 
-        if check:
-            await ctx.send(ErrorEmbed("The user(s) are not found. Please try again."))
-            return
-
-        blacklist = (await tools.get_data(self.bot, ctx.guild.id))[9]
-        for user in users:
-            if user.id in blacklist:
-                blacklist.remove(user.id)
+        user_ids, role_ids = targets
+        data = await tools.get_data(self.bot, ctx.guild.id)
+        blacklist = [x for x in data[9] if x not in user_ids]
+        blacklistrole = [x for x in data[14] if x not in role_ids]
 
         async with self.bot.pool.acquire() as conn:
             await conn.execute(
-                "UPDATE data SET blacklist=$1 WHERE guild=$2", blacklist, ctx.guild.id
+                "UPDATE data SET blacklist=$1, blacklistrole=$2 WHERE guild=$3",
+                blacklist,
+                blacklistrole,
+                ctx.guild.id,
             )
 
-        await ctx.send(Embed("The user(s) are whitelisted successfully."))
+        await ctx.send(
+            Embed(f"The {self._blacklist_label(user_ids, role_ids)} whitelisted successfully.")
+        )
 
     @checks.in_database()
     @checks.is_mod()
     @commands.guild_only()
     @commands.command(
-        description="Remove all users from the blacklist.",
-        usage="blacklistclear",
-        extras={"confirm": "This will remove every user from the blacklist."},
+        description="Remove all users or all roles from the blacklist.",
+        usage="blacklistclear <users|roles>",
+        extras={
+            "confirm": blacklistclear_confirm,
+            "options": {
+                "target": {
+                    "description": "Whether to clear the blacklisted users or roles.",
+                    "choices": [
+                        {"name": "Users", "value": "users"},
+                        {"name": "Roles", "value": "roles"},
+                    ],
+                }
+            },
+        },
     )
-    async def blacklistclear(self, ctx: Context) -> None:
-        async with self.bot.pool.acquire() as conn:
-            await conn.execute("UPDATE data SET blacklist=$1 WHERE guild=$2", [], ctx.guild.id)
+    async def blacklistclear(self, ctx: Context, target: str) -> None:
+        target = target.lower()
+        if target not in ["users", "roles"]:
+            raise commands.BadArgument("The target must be either users or roles.")
 
-        await ctx.send(Embed("The blacklist is cleared successfully."))
+        column = "blacklist" if target == "users" else "blacklistrole"
+        async with self.bot.pool.acquire() as conn:
+            await conn.execute(f"UPDATE data SET {column}=$1 WHERE guild=$2", [], ctx.guild.id)
+
+        await ctx.send(Embed(f"The blacklisted {target} are cleared successfully."))
 
     @checks.in_database()
     @checks.is_mod()
     @commands.guild_only()
     @commands.command(description="View the blacklist.", usage="viewblacklist")
     async def viewblacklist(self, ctx: Context) -> None:
-        blacklist = (await tools.get_data(self.bot, ctx.guild.id))[9]
+        data = await tools.get_data(self.bot, ctx.guild.id)
+        blacklist = [f"<@&{role}> ({role})" for role in data[14]]
+        blacklist += [f"<@{user}> ({user})" for user in data[9]]
         if not blacklist:
             await ctx.send(Embed("No one is blacklisted."))
             return
 
         all_pages = []
         for chunk in [blacklist[i : i + 25] for i in range(0, len(blacklist), 25)]:
-            page = Embed("Blacklist", "\n".join([f"<@{user}> ({user})" for user in chunk]))
+            page = Embed("Blacklist", "\n".join(chunk))
             page.set_footer("Use the buttons to flip pages.")
             all_pages.append(page)
 

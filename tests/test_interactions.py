@@ -260,10 +260,10 @@ async def test_error_after_a_visible_message_is_a_hidden_follow_up(h: Any) -> No
 
 async def test_success_stays_visible(h: Any) -> None:
     h.setup_guild()
-    await h.interaction("blacklist", {"users": str(USER_ID)}, user=MOD_ID)
+    await h.interaction("blacklist", {"target": str(USER_ID)}, user=MOD_ID)
 
     response = direct(h)[0]
-    assert response.embed["description"] == "The user(s) are blacklisted successfully."
+    assert response.embed["description"] == "The user is blacklisted successfully."
     assert "flags" not in response.payload
     assert not h.http.find("DELETE", ORIGINAL)
 
