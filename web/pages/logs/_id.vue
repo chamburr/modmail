@@ -45,9 +45,14 @@
 
 <script>
 export default {
-  async asyncData({ $axios, $fatal, route }) {
+  async asyncData({ $axios, $fatal, redirect, route }) {
     return {
-      logs: await $axios.$get(`/logs/${route.params.id}`).catch($fatal),
+      logs: await $axios.$get(`/logs/${route.params.id}`).catch(err => {
+        if (err.response && err.response.status === 401) {
+          return redirect('/login', { redirect: route.path })
+        }
+        return $fatal(err)
+      }),
     }
   },
   head: {

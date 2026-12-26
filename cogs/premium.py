@@ -7,7 +7,7 @@ from discord.ext import commands
 from classes.bot import ModMail
 from classes.context import Context
 from classes.embed import Embed, ErrorEmbed
-from utils import checks, tools
+from utils import checks, components, tools
 from utils.converters import GuildConverter
 
 log = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ class Premium(commands.Cog):
         description="Get some information about ModMail premium.",
         usage="premium",
         aliases=["donate", "patron"],
-        extras={"slash": "premium info"},
+        extras={"slash": "premium info", "ephemeral": True},
     )
     async def premium(self, ctx: Context) -> None:
         embed = Embed(
@@ -44,7 +44,14 @@ class Premium(commands.Cog):
             False,
         )
 
-        await ctx.send(embed)
+        await ctx.send(
+            embed,
+            components=[
+                components.row(
+                    components.link_button("Get Premium", f"{self.bot.config.BASE_URI}/premium")
+                )
+            ],
+        )
 
     @checks.is_premium()
     @commands.guild_only()
@@ -95,7 +102,12 @@ class Premium(commands.Cog):
     @commands.command(
         description="Assign premium slot to a server.",
         usage="premiumassign [server ID]",
-        extras={"slash": "premium assign"},
+        extras={
+            "slash": "premium assign",
+            "options": {
+                "guild": {"description": "The server ID. Leave empty for the current server."}
+            },
+        },
     )
     async def premiumassign(self, ctx: Context, *, guild: GuildConverter = None) -> None:
         if guild is None:
@@ -138,7 +150,17 @@ class Premium(commands.Cog):
     @commands.command(
         description="Remove premium slot from a server.",
         usage="premiumremove [server ID]",
-        extras={"slash": "premium remove"},
+        extras={
+            "slash": "premium remove",
+            "confirm": "This will remove premium from the server, along with its greeting "
+            "message, closing message, AI prompt and every snippet.",
+            "options": {
+                "guild": {
+                    "description": "The server ID. Leave empty for the current server.",
+                    "autocomplete": "premium",
+                }
+            },
+        },
     )
     async def premiumremove(self, ctx: Context, *, guild: int = None) -> None:
         if guild is None:

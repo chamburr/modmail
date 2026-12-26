@@ -12,7 +12,7 @@ from discord.ext import commands
 from classes.bot import ModMail
 from classes.context import Context
 from classes.embed import Embed, ErrorEmbed
-from utils import checks, tools
+from utils import components, tools
 
 log = logging.getLogger(__name__)
 
@@ -21,11 +21,19 @@ class General(commands.Cog):
     def __init__(self, bot: ModMail) -> None:
         self.bot = bot
 
-    @checks.bot_has_permissions(add_reactions=True)
     @commands.command(
         description="Shows the help menu or information for a specific command when specified.",
         usage="help [command]",
         aliases=["h", "commands"],
+        extras={
+            "ephemeral": True,
+            "options": {
+                "command": {
+                    "description": "The command to get help for.",
+                    "autocomplete": "command",
+                }
+            },
+        },
     )
     async def help(self, ctx: Context, *, command: str | None = None) -> None:
         if command:
@@ -73,7 +81,7 @@ class General(commands.Cog):
             "as slash commands, type `/` to see them.",
         )
         page.set_thumbnail(bot_user.display_avatar.url)
-        page.set_footer("Use the reactions to flip pages.")
+        page.set_footer("Use the buttons to flip pages.")
         page.add_field("Invite", f"{self.bot.config.BASE_URI}/invite", False)
         if support_server:
             page.add_field("Support Server", support_server, False)
@@ -97,7 +105,7 @@ class General(commands.Cog):
 
             page.set_author("ModMail Help Menu", bot_user.display_avatar.url)
             page.set_thumbnail(bot_user.display_avatar.url)
-            page.set_footer("Use the reactions to flip pages.")
+            page.set_footer("Use the buttons to flip pages.")
 
             for cmd in cog_commands:
                 page.add_field(cmd.name, cmd.description, False)
@@ -106,12 +114,12 @@ class General(commands.Cog):
 
         for page in range(len(all_pages)):
             all_pages[page].set_footer(
-                f"Use the reactions to flip pages. (Page {page + 1}/{len(all_pages)})"
+                f"Use the buttons to flip pages. (Page {page + 1}/{len(all_pages)})"
             )
 
         await tools.create_paginator(self.bot, ctx, all_pages)
 
-    @commands.command(description="Pong! Get my latency.", usage="ping")
+    @commands.command(description="Pong! Get my latency.", usage="ping", extras={"ephemeral": True})
     async def ping(self, ctx: Context) -> None:
         start = time.time()
         shard = ctx.guild.shard_id if ctx.guild else 0
@@ -129,6 +137,7 @@ class General(commands.Cog):
     @commands.command(
         description="See some super cool statistics about me.",
         usage="stats",
+        extras={"ephemeral": True},
         aliases=["statistics", "info"],
     )
     async def stats(self, ctx: Context) -> None:
@@ -164,37 +173,91 @@ class General(commands.Cog):
         embed.add_field("Python Version", platform.python_version())
         embed.set_thumbnail(bot_user.display_avatar.url)
 
-        await ctx.send(embed)
-
-    @commands.command(description="See the amazing stuff we have partnered with.", usage="partners")
-    async def partners(self, ctx: Context) -> None:
-        await ctx.send(Embed("Partners", f"{self.bot.config.BASE_URI}/partners"))
-
-    @commands.command(description="Get a link to invite me.", usage="invite")
-    async def invite(self, ctx: Context) -> None:
-        await ctx.send(Embed("Invite Link", f"{self.bot.config.BASE_URI}/invite"))
+        await ctx.send(
+            embed,
+            components=[
+                components.row(
+                    components.link_button("Status Page", f"{self.bot.config.BASE_URI}/status")
+                )
+            ],
+        )
 
     @commands.command(
-        description="Get a link to my support server.", usage="support", aliases=["server"]
+        description="See the amazing stuff we have partnered with.",
+        usage="partners",
+        extras={"ephemeral": True},
+    )
+    async def partners(self, ctx: Context) -> None:
+        await ctx.send(
+            Embed("Partners", f"{self.bot.config.BASE_URI}/partners"),
+            components=[
+                components.row(
+                    components.link_button("Partners", f"{self.bot.config.BASE_URI}/partners")
+                )
+            ],
+        )
+
+    @commands.command(
+        description="Get a link to invite me.", usage="invite", extras={"ephemeral": True}
+    )
+    async def invite(self, ctx: Context) -> None:
+        await ctx.send(
+            Embed("Invite Link", f"{self.bot.config.BASE_URI}/invite"),
+            components=[
+                components.row(
+                    components.link_button("Invite", f"{self.bot.config.BASE_URI}/invite")
+                )
+            ],
+        )
+
+    @commands.command(
+        description="Get a link to my support server.",
+        usage="support",
+        aliases=["server"],
+        extras={"ephemeral": True},
     )
     async def support(self, ctx: Context) -> None:
         if not self.bot.config.SUPPORT_SERVER:
             await ctx.send(ErrorEmbed("This bot does not have a support server."))
             return
 
-        await ctx.send(Embed("Support Server", self.bot.config.SUPPORT_SERVER))
+        await ctx.send(
+            Embed("Support Server", self.bot.config.SUPPORT_SERVER),
+            components=[
+                components.row(
+                    components.link_button("Support Server", self.bot.config.SUPPORT_SERVER)
+                )
+            ],
+        )
 
-    @commands.command(description="Get the link to ModMail's website.", usage="website")
+    @commands.command(
+        description="Get the link to ModMail's website.",
+        usage="website",
+        extras={"ephemeral": True},
+    )
     async def website(self, ctx: Context) -> None:
-        await ctx.send(Embed("Website", f"{self.bot.config.BASE_URI}"))
+        await ctx.send(
+            Embed("Website", f"{self.bot.config.BASE_URI}"),
+            components=[
+                components.row(components.link_button("Website", self.bot.config.BASE_URI))
+            ],
+        )
 
     @commands.command(
         description="Get the link to ModMail's GitHub repository.",
         usage="source",
+        extras={"ephemeral": True},
         aliases=["github"],
     )
     async def source(self, ctx: Context) -> None:
-        await ctx.send(Embed("GitHub Repository", "https://github.com/chamburr/modmail"))
+        await ctx.send(
+            Embed("GitHub Repository", "https://github.com/chamburr/modmail"),
+            components=[
+                components.row(
+                    components.link_button("GitHub", "https://github.com/chamburr/modmail")
+                )
+            ],
+        )
 
 
 async def setup(bot: ModMail) -> None:

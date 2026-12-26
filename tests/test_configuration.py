@@ -14,7 +14,9 @@ from conftest import (
     OTHER_GUILD_ID,
     OWNER_ID,
     PING_ROLE,
+    TICKET_CH,
     USER_ID,
+    custom_ids,
     field,
 )
 
@@ -130,11 +132,11 @@ async def test_category(h: Any) -> None:
     assert h.find_embed(contains="A ModMail category already exists.")
 
     del h.redis.kv[f"channel:{CATEGORY_CH}"]
-    await h.guild_message("=category Tickets")
+    await h.guild_message("=category Support Tickets")
 
     created = h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")
     assert len(created) == 1
-    assert created[0].body["name"] == "Tickets"
+    assert created[0].body["name"] == "Support Tickets"
     assert created[0].body["type"] == 4
     assert {int(x["id"]) for x in created[0].body["permission_overwrites"]} == {
         GUILD_ID,
@@ -149,6 +151,196 @@ async def test_category_default_name(h: Any) -> None:
     del h.redis.kv[f"channel:{CATEGORY_CH}"]
     await h.guild_message("=category")
     assert h.http.find("POST", "/channels$")[0].body["name"] == "ModMail"
+
+
+async def test_category_name_too_long(h: Any) -> None:
+    h.setup_guild()
+    del h.redis.kv[f"channel:{CATEGORY_CH}"]
+    await h.guild_message(f"=category {'a' * 101}")
+
+    assert h.find_embed(contains="The category name cannot be longer than 100 characters")
+    assert not h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")
+
+
+async def test_category_slash(h: Any) -> None:
+    h.setup_guild()
+    del h.redis.kv[f"channel:{CATEGORY_CH}"]
+    await h.interaction("category", {"name": "Tickets"})
+
+    assert h.http.find("POST", "/channels$")[0].body["name"] == "Tickets"
+
+
+NEW_CATEGORY_CH = 1000000000000000090
+SWAPPED = "New tickets will show up under Support Tickets."
+
+
+def _fill_category(h: Any, count: int) -> None:
+    for index in range(count):
+        h.add_channel(
+            GUILD_ID, 1000000000000000100 + index, f"filler-{index}", parent_id=NEW_CATEGORY_CH
+        )
+
+
+def _parent(h: Any, channel: int) -> int:
+    return int(h.redis.get_json(f"channel:{channel}")["parent_id"])
+
+
+@pytest.mark.parametrize(
+    "argument", [str(NEW_CATEGORY_CH), f"<#{NEW_CATEGORY_CH}>", '"Support Tickets"']
+)
+async def test_category_replace(h: Any, argument: str) -> None:
+    h.setup_guild()
+    h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
+    h.add_ticket()
+    h.add_ticket(user_id=MOD_ID, channel_id=TICKET_CH + 1)
+    await h.guild_message(f"=category {argument}")
+
+    assert h.db.data[GUILD_ID]["category"] == NEW_CATEGORY_CH
+    assert h.db.data[GUILD_ID]["logging"] == LOG_CH
+    for channel in (LOG_CH, TICKET_CH, TICKET_CH + 1):
+        assert _parent(h, channel) == NEW_CATEGORY_CH
+    assert not h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")
+    assert h.find_embed(
+        contains=f"Category swapped. Logging channel and all tickets moved. {SWAPPED}"
+    )
+
+
+async def test_category_replace_slash(h: Any) -> None:
+    h.setup_guild()
+    h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
+    await h.interaction("category", {"category": str(NEW_CATEGORY_CH)})
+
+    assert h.db.data[GUILD_ID]["category"] == NEW_CATEGORY_CH
+    assert _parent(h, LOG_CH) == NEW_CATEGORY_CH
+
+
+async def test_category_replace_leaves_other_channels(h: Any) -> None:
+    h.setup_guild()
+    h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
+    h.add_channel(GUILD_ID, TICKET_CH, "notes", parent_id=CATEGORY_CH)
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
+
+    assert _parent(h, TICKET_CH) == CATEGORY_CH
+    assert _parent(h, LOG_CH) == NEW_CATEGORY_CH
+
+
+async def test_category_replace_tickets_over_limit(h: Any) -> None:
+    h.setup_guild()
+    h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
+    _fill_category(h, 48)
+    h.add_ticket()
+    h.add_ticket(user_id=MOD_ID, channel_id=TICKET_CH + 1)
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
+
+    assert h.db.data[GUILD_ID]["category"] == NEW_CATEGORY_CH
+    assert _parent(h, LOG_CH) == NEW_CATEGORY_CH
+    assert _parent(h, TICKET_CH) == CATEGORY_CH
+    assert _parent(h, TICKET_CH + 1) == CATEGORY_CH
+    assert h.find_embed(
+        contains="Category swapped, logging channel moved. Old tickets were unable to be moved "
+        f"due to the channel limit. {SWAPPED}"
+    )
+
+
+async def test_category_replace_tickets_at_limit(h: Any) -> None:
+    h.setup_guild()
+    h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
+    _fill_category(h, 48)
+    h.add_ticket()
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
+
+    assert _parent(h, TICKET_CH) == NEW_CATEGORY_CH
+    assert h.find_embed(contains="Logging channel and all tickets moved.")
+
+
+async def test_category_replace_full(h: Any) -> None:
+    h.setup_guild()
+    h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
+    _fill_category(h, 50)
+    h.add_ticket()
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
+
+    assert h.db.data[GUILD_ID]["category"] == CATEGORY_CH
+    assert not h.http.find("PATCH", r"^/channels/[0-9]+$")
+    assert h.find_embed(
+        contains="Could not swap the category because it has too many channels to move the "
+        "logging channel over. Choose another category or remove some channels."
+    )
+
+
+async def test_category_replace_without_logging(h: Any) -> None:
+    h.setup_guild()
+    h.db.set_data(GUILD_ID, logging=None)
+    h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
+    h.add_ticket()
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
+
+    assert _parent(h, TICKET_CH) == NEW_CATEGORY_CH
+    assert _parent(h, LOG_CH) == CATEGORY_CH
+    assert h.find_embed(contains=f"Category swapped. All tickets moved. {SWAPPED}")
+
+    h.db.set_data(GUILD_ID, category=CATEGORY_CH)
+    h.add_ticket(channel_id=TICKET_CH + 1)
+    _fill_category(h, 49)
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
+
+    assert h.db.data[GUILD_ID]["category"] == NEW_CATEGORY_CH
+    assert _parent(h, TICKET_CH + 1) == CATEGORY_CH
+    assert h.find_embed(
+        contains="Category swapped. Old tickets were unable to be moved due to the channel "
+        f"limit. {SWAPPED}"
+    )
+
+
+async def test_category_replace_logging_already_inside(h: Any) -> None:
+    h.setup_guild()
+    h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
+    h.add_channel(GUILD_ID, LOG_CH, "modmail-log", parent_id=NEW_CATEGORY_CH)
+    _fill_category(h, 49)
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
+
+    assert h.db.data[GUILD_ID]["category"] == NEW_CATEGORY_CH
+    assert not h.http.find("PATCH", r"^/channels/[0-9]+$")
+    assert h.find_embed(contains="Logging channel and all tickets moved.")
+
+
+async def test_category_replace_deleted_category(h: Any) -> None:
+    h.setup_guild()
+    del h.redis.kv[f"channel:{CATEGORY_CH}"]
+    h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}")
+
+    assert h.db.data[GUILD_ID]["category"] == NEW_CATEGORY_CH
+    assert _parent(h, LOG_CH) == NEW_CATEGORY_CH
+
+
+async def test_category_replace_with_name(h: Any) -> None:
+    h.setup_guild()
+    h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
+    await h.interaction("category", {"category": str(NEW_CATEGORY_CH), "name": "Tickets"})
+
+    assert h.find_embed(
+        contains="Specify either an existing category or a name for a new one, not both."
+    )
+    assert h.db.data[GUILD_ID]["category"] == CATEGORY_CH
+    assert not h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")
+
+
+async def test_category_replace_same_category(h: Any) -> None:
+    h.setup_guild()
+    await h.guild_message(f"=category {CATEGORY_CH}")
+
+    assert h.find_embed(contains="That category is already the ModMail category.")
+    assert not h.http.find("PATCH", r"^/channels/[0-9]+$")
+
+
+async def test_category_replace_requires_administrator(h: Any) -> None:
+    h.setup_guild()
+    h.add_channel(GUILD_ID, NEW_CATEGORY_CH, "Support Tickets", type=4)
+    await h.guild_message(f"=category {NEW_CATEGORY_CH}", author=USER_ID)
+
+    assert "Administrator" in h.find_embed(title="Permission Denied")["description"]
+    assert h.db.data[GUILD_ID]["category"] == CATEGORY_CH
 
 
 @pytest.mark.parametrize("argument", [f"<@&{PING_ROLE}>", str(PING_ROLE), "Pingable"])
@@ -175,8 +367,35 @@ async def test_accessrole_multiple_and_clear(h: Any) -> None:
     await h.guild_message(f"=accessrole {PING_ROLE} Staff")
     assert h.db.data[GUILD_ID]["accessrole"] == [PING_ROLE, MOD_ROLE]
 
+    h.http.calls.clear()
     await h.guild_message("=modrole")
+    assert h.db.data[GUILD_ID]["accessrole"] == [PING_ROLE, MOD_ROLE]
+    prompt = h.http.sent(GENERAL_CH)[0]
+    select = prompt.body["components"][0]["components"][0]
+    assert select["type"] == 6
+    assert select["custom_id"] == "config:accessrole"
+    assert (select["min_values"], select["max_values"]) == (0, 10)
+    assert [int(x["id"]) for x in select["default_values"]] == [PING_ROLE, MOD_ROLE]
+
+    data = await h.component("config:accessrole", h.last_message_id(GENERAL_CH), values=[])
+    assert h.callbacks(data)[0].body == {"type": 6}
     assert h.db.data[GUILD_ID]["accessrole"] == []
+    result = h.http.find("PATCH", r"/messages/@original$")[0]
+    assert result.embed["description"] == "The role(s) are updated successfully."
+    assert result.body["components"] == []
+
+
+async def test_accessrole_menu_requires_administrator(h: Any) -> None:
+    h.setup_guild()
+    await h.guild_message("=accessrole")
+    data = await h.component(
+        "config:accessrole", h.last_message_id(GENERAL_CH), user=MOD_ID, values=[str(PING_ROLE)]
+    )
+
+    response = h.callbacks(data)[0].body
+    assert response["type"] == 4
+    assert response["data"]["embeds"][0]["title"] == "Permission Denied"
+    assert h.db.data[GUILD_ID]["accessrole"] == [MOD_ROLE]
 
 
 async def test_accessrole_not_found(h: Any) -> None:
@@ -207,7 +426,30 @@ async def test_pingrole(h: Any) -> None:
     assert h.find_embed(contains="The role(s) are not found. Please try again.")
     assert h.db.data[GUILD_ID]["pingrole"] == [GUILD_ID, -1, PING_ROLE]
 
+    h.http.calls.clear()
     await h.guild_message("=mentionrole")
+    assert h.db.data[GUILD_ID]["pingrole"] == [GUILD_ID, -1, PING_ROLE]
+    prompt = h.http.sent(GENERAL_CH)[0]
+    assert custom_ids(prompt) == ["config:pingrole", "config:pingeveryone", "config:pinghere"]
+    select = prompt.body["components"][0]["components"][0]
+    assert [int(x["id"]) for x in select["default_values"]] == [PING_ROLE]
+    assert [x["label"] for x in prompt.body["components"][1]["components"]] == [
+        "@everyone: On",
+        "@here: On",
+    ]
+
+    message_id = h.last_message_id(GENERAL_CH)
+    data = await h.component("config:pinghere", message_id)
+    assert h.db.data[GUILD_ID]["pingrole"] == [GUILD_ID, PING_ROLE]
+    response = h.callbacks(data)[0].body
+    assert response["type"] == 7
+    assert response["data"]["components"][1]["components"][1]["label"] == "@here: Off"
+
+    await h.component("config:pingrole", message_id, values=[str(MOD_ROLE)])
+    assert h.db.data[GUILD_ID]["pingrole"] == [GUILD_ID, MOD_ROLE]
+
+    await h.component("config:pingeveryone", message_id)
+    await h.component("config:pingrole", message_id, values=[])
     assert h.db.data[GUILD_ID]["pingrole"] == []
 
 

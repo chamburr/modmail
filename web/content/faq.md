@@ -35,9 +35,9 @@ the category or =setup to set up everything again.
 
 # How do I change the server I want to send the message to?
 
-Simply react with 🔁 on the confirmation message and you will be asked to choose. If you have
-confirmation message disabled, use =new \<message\> instead. There is also a shortcut to that: =send
-\<server ID\> \<message\>.
+Simply press the Another Server button on the confirmation message and you will be asked to choose.
+If you have confirmation message disabled, use =new \<message\> instead. There is also a shortcut to
+that: =send \<server ID\> \<message\>.
 
 # Why is the custom emote I sent not working?
 

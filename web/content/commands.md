@@ -13,20 +13,25 @@ Change the prefix or view the current prefix.
 
 ## category
 
-Re-create the category for the ModMail channels.
+Re-create the category for the ModMail channels, or use an existing category. If an existing
+category is specified, the logging channel and the tickets are moved over if the category has room
+for them. Otherwise, a new category is created with the given name, or ModMail by default.
 
-- Usage: `[name]`
+- Usage: `[category | name]`
 
 ## accessrole
 
-Set or clear the roles that have access to ticket related commands and replying to tickets.
+Set the roles that have access to ticket related commands and replying to tickets. These roles,
+along with administrators, can also view message log links. Choose them from a menu if no roles are
+specified.
 
 - Usage: `[roles]`
 - Alias: modrole, supportrole
 
 ## pingrole
 
-Set or clear the roles mentioned when a ticket is opened. You can also use `everyone` and `here`.
+Set the roles mentioned when a ticket is opened. You can also use `everyone` and `here`. Choose them
+from a menu if no roles are specified.
 
 - Usage: `[roles]`
 - Alias: mentionrole
@@ -42,6 +47,7 @@ Toggle ticket logging and optionally in an existing channel.
 
 Toggle whether commands are required to reply to a ticket.
 
+- Usage: `[enabled]`
 - Alias: commandrequired
 
 ## greetingmessage
@@ -62,14 +68,17 @@ Set or clear the message that is sent when a ticket is closed. Tags \`{username}
 
 ## loggingplus
 
-Toggle advanced logging which includes messages sent and received, between disabled, enabled with AI
-summary, and enabled without AI summary.
+Set advanced logging which includes messages sent and received, to disabled, enabled with AI
+summary, or enabled without AI summary. Cycles between them if no mode is specified.
 
+- Usage: `[disabled|ai|plain]`
 - Alias: advancedlogging, advancedlogs
 
 ## anonymous
 
 Toggle default anonymous messages.
+
+- Usage: `[enabled]`
 
 ## toggle
 
@@ -83,6 +92,14 @@ Toggle whether tickets can be created, optionally with reason if disabling.
 Set or clear the additional AI prompt used by the \`aireply\` command.
 
 - Usage: `[text]`
+
+## panel
+
+Send a message with a button that members can use to create a ticket, optionally with a custom
+message.
+
+- Usage: `[message]`
+- Alias: ticketpanel
 
 ## viewconfig
 
@@ -301,6 +318,12 @@ Use a snippet anonymously.
 ## snippetadd
 
 Add a snippet. Tags \`{username}\`, \`{userid}\` and \`{usermention}\` can be used.
+
+- Usage: `<name> <content>`
+
+## snippetedit
+
+Edit the content of a snippet.
 
 - Usage: `<name> <content>`
 

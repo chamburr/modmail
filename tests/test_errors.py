@@ -88,13 +88,13 @@ async def test_bot_missing_permissions(h: Any) -> None:
     assert not h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")
 
 
-async def test_bot_missing_add_reactions_for_help(h: Any) -> None:
+async def test_help_does_not_need_add_reactions(h: Any) -> None:
     h.setup_guild()
     h.add_role(
         GUILD_ID, BOT_ROLE, "ModMail", permissions=VIEW_CHANNEL | SEND_MESSAGES | EMBED_LINKS
     )
     await h.guild_message("=help")
-    assert "Add Reactions" in h.find_embed(title="Bot Missing Permissions")["description"]
+    assert h.find_embed(title="ModMail Help Menu")
 
 
 async def test_bot_missing_embed_links(h: Any) -> None:

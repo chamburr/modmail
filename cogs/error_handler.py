@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 import traceback
 
+from typing import Any
+
 import discord
 
 from discord.ext import commands
@@ -10,7 +12,7 @@ from discord.ext import commands
 from classes.bot import ModMail
 from classes.context import Context
 from classes.embed import ErrorEmbed
-from utils import tools
+from utils import components, tools
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +29,15 @@ class ErrorHandler(commands.Cog):
             await self._handle_command_error(ctx, error, bypass)
         finally:
             if isinstance(ctx, Context):
-                await ctx.finish_interaction("The command could not be executed.")
+                await ctx.finish_interaction("The command could not be executed.", hidden=True)
+
+    def _support_button(self) -> list[dict[str, Any]] | None:
+        if not self.bot.config.SUPPORT_SERVER:
+            return None
+
+        return [
+            components.row(components.link_button("Support Server", self.bot.config.SUPPORT_SERVER))
+        ]
 
     def _report_hint(self) -> str:
         if self.bot.config.SUPPORT_SERVER:
@@ -71,7 +81,7 @@ class ErrorHandler(commands.Cog):
             embed = ErrorEmbed("Invalid Arguments", description)
             usage = tools.format_usage(ctx.prefix, ctx.command)
             embed.add_field("Usage", f"```{usage}```")
-            await ctx.send(embed)
+            await ctx.send(embed, components=self._support_button())
         elif isinstance(error, commands.NotOwner):
             await ctx.send(
                 ErrorEmbed("Permission Denied", "You do not have permission to use this command.")
@@ -97,7 +107,8 @@ class ErrorHandler(commands.Cog):
                 ErrorEmbed(
                     "Unknown HTTP Exception",
                     f"{self._report_hint()}\n```{error.text}````",
-                )
+                ),
+                components=self._support_button(),
             )
         elif isinstance(error, commands.CommandInvokeError):
             log.error(
@@ -111,7 +122,8 @@ class ErrorHandler(commands.Cog):
                         "Unknown Error",
                         f"{self._report_hint()}\n"
                         f"```{error.original.__class__.__name__}: {error.original}```",
-                    )
+                    ),
+                    components=self._support_button(),
                 )
             except discord.HTTPException:
                 pass
