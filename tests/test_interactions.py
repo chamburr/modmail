@@ -140,14 +140,62 @@ async def test_paginated_command(h: Any) -> None:
 
 
 async def test_command_without_visible_reply_is_acknowledged(h: Any) -> None:
+    async def silent(*args: Any) -> None:
+        return
+
+    h.setup_guild()
+    h.bot.get_command("invite").callback = silent
+    await h.interaction("invite")
+
+    responses = h.http.find("PATCH", ORIGINAL)
+    assert len(responses) == 1
+    assert responses[0].content == "The command was executed."
+
+
+async def test_reply_response_is_the_sent_message(h: Any) -> None:
     h.setup_guild()
     h.add_ticket()
     await h.interaction("reply", {"message": "hello"}, user=MOD_ID, channel=TICKET_CH)
 
-    assert h.http.sent(DM_CH)[0].embed["description"] == "hello"
-    responses = h.http.find("PATCH", ORIGINAL)
+    assert [x.embed["description"] for x in h.http.sent(DM_CH)] == ["hello"]
+    responses = h.http.find(None, rf"^/webhooks/{BOT_ID}/")
     assert len(responses) == 1
-    assert responses[0].content == "The command was executed."
+    assert responses[0].method == "PATCH"
+    assert responses[0].embed["title"] == "Message Sent"
+    assert responses[0].embed["description"] == "hello"
+    assert not h.http.sent(TICKET_CH)
+
+
+async def test_snippet_response_is_the_sent_message(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    h.db.snippet[(GUILD_ID, "hello")] = {
+        "guild": GUILD_ID,
+        "name": "hello",
+        "content": "Hi {username}",
+        "author": MOD_ID,
+    }
+    await h.interaction("asnippet", {"name": "hello"}, user=MOD_ID, channel=TICKET_CH)
+
+    assert h.http.sent(DM_CH)[0].embed["description"] == "Hi alice"
+    responses = h.http.find(None, rf"^/webhooks/{BOT_ID}/")
+    assert len(responses) == 1
+    assert responses[0].method == "PATCH"
+    assert responses[0].embed["title"] == "Message Sent"
+    assert responses[0].embed["description"] == "Hi alice"
+    assert responses[0].embed["author"]["name"] == "moderator (Anonymous)"
+    assert not h.http.sent(TICKET_CH)
+
+
+async def test_reply_error_is_reported_in_the_response(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    h.http.fail("POST", rf"/channels/{DM_CH}/messages$", http_error(403, "Cannot send", 50007))
+    await h.interaction("reply", {"message": "hello"}, user=MOD_ID, channel=TICKET_CH)
+
+    responses = h.http.find(None, rf"^/webhooks/{BOT_ID}/")
+    assert len(responses) == 1
+    assert "The message could not be sent." in responses[0].embed["description"]
 
 
 async def test_error_is_reported_in_the_response(h: Any) -> None:

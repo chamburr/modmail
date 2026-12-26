@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import logging
 
 import asyncpg
@@ -34,9 +35,10 @@ class Snippet(commands.Cog):
             await ctx.send(ErrorEmbed("The snippet was not found."))
             return
 
-        ctx.message.content = res[0]
+        reply = copy.copy(ctx.message)
+        reply.content = res[0]
         await self.bot.cogs["ModMailEvents"].send_mail_mod(
-            ctx.message, ctx.prefix, anon=False, snippet=True
+            reply, ctx.prefix, anon=False, snippet=True, ctx=ctx
         )
 
     @checks.is_modmail_channel()
@@ -57,9 +59,10 @@ class Snippet(commands.Cog):
             await ctx.send(ErrorEmbed("The snippet was not found."))
             return
 
-        ctx.message.content = res[0]
+        reply = copy.copy(ctx.message)
+        reply.content = res[0]
         await self.bot.cogs["ModMailEvents"].send_mail_mod(
-            ctx.message, ctx.prefix, anon=True, snippet=True
+            reply, ctx.prefix, anon=True, snippet=True, ctx=ctx
         )
 
     @checks.in_database()

@@ -8,6 +8,7 @@ import discord
 from discord.ext import commands
 
 from classes.bot import ModMail
+from classes.context import Context
 from classes.embed import Embed, ErrorEmbed
 from classes.message import Message
 from utils import tools
@@ -48,15 +49,22 @@ class ModMailEvents(commands.Cog):
         await self.send_mail_mod(message, prefix)
 
     async def send_mail_mod(
-        self, message: Message, prefix: str, anon: bool = False, snippet: bool = False
+        self,
+        message: Message,
+        prefix: str,
+        anon: bool = False,
+        snippet: bool = False,
+        ctx: Context | None = None,
     ) -> None:
         self.bot.prom.tickets_message.inc({})
+
+        send = ctx.send if ctx is not None else message.channel.send
 
         data = await tools.get_data(self.bot, message.guild.id)
         user = tools.get_modmail_user(message.channel)
 
         if user.id in data[9]:
-            await message.channel.send(
+            await send(
                 ErrorEmbed(
                     "That user is blacklisted from sending a message here. You need to whitelist "
                     "them before you can send them a message."
@@ -67,7 +75,7 @@ class ModMailEvents(commands.Cog):
         try:
             member = await message.guild.fetch_member(user.id)
         except discord.NotFound:
-            await message.channel.send(
+            await send(
                 ErrorEmbed(
                     f"The user was not found. Use `{prefix}close [reason]` to close this channel."
                 )
@@ -99,7 +107,7 @@ class ModMailEvents(commands.Cog):
         try:
             dm_message = await dm_channel.send(embed, files=files)
         except discord.Forbidden:
-            await message.channel.send(
+            await send(
                 ErrorEmbed(
                     "The message could not be sent. The user might have disabled Direct Messages."
                 )
@@ -121,7 +129,7 @@ class ModMailEvents(commands.Cog):
         for file in files:
             file.reset()
 
-        await message.channel.send(embed, files=files)
+        await send(embed, files=files)
 
         try:
             await message.delete()
