@@ -21,12 +21,39 @@ from utils.converters import RoleConverter, UserConverter
 log = logging.getLogger(__name__)
 
 
-def blacklistclear_confirm(args: str) -> str | None:
+def blacklistclear_confirm(ctx: Context, args: str) -> str | None:
     target = args.strip('"').lower()
     if target not in ["users", "roles"]:
         return None
 
     return f"This will remove every {target[:-1]} from the blacklist."
+
+
+def closeall_arguments(ctx: Context, args: str) -> tuple[str | None, str]:
+    args = args.strip()
+    if ctx.invoked_with.lower() == "acloseall":
+        return "anonymous", args
+
+    first, _, rest = args.partition(" ")
+    mode = first.strip('"').lower()
+    if mode in ["silent", "anonymous"]:
+        return mode, rest.strip()
+
+    return None, args
+
+
+def closeall_confirm(ctx: Context, args: str) -> str:
+    mode = closeall_arguments(ctx, args)[0]
+    if mode == "silent":
+        return "This will close every open ticket in this server without notifying the users."
+    elif mode == "anonymous":
+        return "This will close every open ticket in this server anonymously."
+
+    return "This will close every open ticket in this server."
+
+
+def closeall_reason(ctx: Context, args: str) -> str:
+    return closeall_arguments(ctx, args)[1]
 
 
 class Core(commands.Cog):
@@ -293,13 +320,21 @@ class Core(commands.Cog):
 
         return history
 
-    async def close_channel(self, ctx: Context, reason: str | None, anon: bool = False) -> None:
+    async def close_channel(
+        self, ctx: Context, reason: str | None, anon: bool = False, silent: bool = False
+    ) -> None:
         await ctx.send(Embed("Closing ticket..."))
 
         data = await tools.get_data(self.bot, ctx.guild.id)
 
         if data[7] > 0:
             history = await self.generate_history(ctx.channel)
+            history += (
+                f"[{discord.utils.utcnow().strftime('%Y-%m-%d %H:%M:%S')}] {ctx.author.name} "
+                f"({'Comment' if silent else 'Staff'}): "
+                f"Closed the ticket{' silently' if silent else ''}: "
+                f"{reason if reason else 'No reason was provided.'}\n"
+            )
 
         try:
             await ctx.channel.delete()
@@ -324,28 +359,29 @@ class Core(commands.Cog):
         except discord.NotFound:
             member = None
         else:
-            dm_channel = tools.get_modmail_channel(self.bot, ctx.channel)
+            if not silent:
+                dm_channel = tools.get_modmail_channel(self.bot, ctx.channel)
 
-            if data[6]:
-                embed2 = Embed(
-                    "Closing Message",
-                    tools.tag_format(data[6], member),
-                    colour=0xFF4500,
-                    timestamp=True,
-                )
-                embed2.set_footer(
-                    f"{ctx.guild.name} | {ctx.guild.id}",
-                    (ctx.guild.icon.url if ctx.guild.icon else None),
-                )
+                if data[6]:
+                    embed2 = Embed(
+                        "Closing Message",
+                        tools.tag_format(data[6], member),
+                        colour=0xFF4500,
+                        timestamp=True,
+                    )
+                    embed2.set_footer(
+                        f"{ctx.guild.name} | {ctx.guild.id}",
+                        (ctx.guild.icon.url if ctx.guild.icon else None),
+                    )
+                    try:
+                        await dm_channel.send(embed2)
+                    except discord.Forbidden:
+                        pass
+
                 try:
-                    await dm_channel.send(embed2)
+                    await dm_channel.send(embed)
                 except discord.Forbidden:
                     pass
-
-            try:
-                await dm_channel.send(embed)
-            except discord.Forbidden:
-                pass
 
         if data[4] is None:
             return
@@ -368,10 +404,13 @@ class Core(commands.Cog):
                 "https://cdn.discordapp.com/embed/avatars/0.png",
             )
 
-        embed.set_author(
-            str(ctx.author.name) if anon is False else f"{ctx.author.name} (Anonymous)",
-            ctx.author.display_avatar.url,
-        )
+        author = str(ctx.author.name)
+        if silent:
+            author += " (Silent)"
+        elif anon:
+            author += " (Anonymous)"
+
+        embed.set_author(author, ctx.author.display_avatar.url)
 
         if data[7] > 0:
             file = discord.File(
@@ -440,53 +479,64 @@ class Core(commands.Cog):
     async def aclose(self, ctx: Context, *, reason: str | None = None) -> None:
         await self.close_channel(ctx, reason, True)
 
+    @checks.is_modmail_channel()
     @checks.in_database()
     @checks.is_mod()
     @checks.bot_has_permissions(manage_channels=True)
     @commands.guild_only()
     @commands.command(
-        description="Close all the tickets.",
-        usage="closeall [reason]",
-        extras={
-            "confirm": "This will close every open ticket in this server.",
-            "options": {"reason": {"description": "The reason shown to the users."}},
-        },
+        description="Close the ticket without notifying the user.",
+        usage="silentclose [reason]",
+        extras={"options": {"reason": {"description": "The reason recorded in the log."}}},
     )
-    async def closeall(self, ctx: Context, *, reason: str | None = None) -> None:
-        for channel in await ctx.guild.text_channels():
-            if tools.is_modmail_channel(channel):
-                msg = copy.copy(ctx.message)
-                msg.channel = channel
-                new_ctx = await self.bot.get_context(msg, cls=type(ctx))
-                await self.close_channel(new_ctx, reason)
-
-        try:
-            await ctx.send(Embed("All tickets are successfully closed."))
-        except discord.HTTPException:
-            pass
+    async def silentclose(self, ctx: Context, *, reason: str | None = None) -> None:
+        await self.close_channel(ctx, reason, silent=True)
 
     @checks.in_database()
     @checks.is_mod()
     @checks.bot_has_permissions(manage_channels=True)
     @commands.guild_only()
     @commands.command(
-        description="Close all the tickets anonymously.",
-        usage="acloseall [reason]",
+        description="Close all the tickets, optionally anonymously or without notifying the users.",
+        usage="closeall [silent|anonymous] [reason]",
+        aliases=["acloseall"],
         extras={
-            "confirm": "This will close every open ticket in this server.",
-            "options": {"reason": {"description": "The reason shown to the users."}},
+            "confirm": closeall_confirm,
+            "confirm_reason": closeall_reason,
+            "options": {
+                "mode": {
+                    "description": "Close anonymously, or silently without notifying the users.",
+                    "choices": [
+                        {"name": "Silent", "value": "silent"},
+                        {"name": "Anonymous", "value": "anonymous"},
+                    ],
+                },
+                "reason": {"description": "The reason shown to the users or recorded in the log."},
+            },
         },
     )
-    async def acloseall(self, ctx: Context, *, reason: str | None = None) -> None:
+    async def closeall(
+        self, ctx: Context, mode: str | None = None, *, reason: str | None = None
+    ) -> None:
+        mode, reason = closeall_arguments(ctx, " ".join(x for x in [mode, reason] if x))
+
         for channel in await ctx.guild.text_channels():
             if tools.is_modmail_channel(channel):
                 msg = copy.copy(ctx.message)
                 msg.channel = channel
                 new_ctx = await self.bot.get_context(msg, cls=type(ctx))
-                await self.close_channel(new_ctx, reason, True)
+                await self.close_channel(
+                    new_ctx, reason, anon=mode == "anonymous", silent=mode == "silent"
+                )
+
+        result = "All tickets are successfully closed"
+        if mode == "anonymous":
+            result += " anonymously"
+        elif mode == "silent":
+            result += " silently"
 
         try:
-            await ctx.send(Embed("All tickets are successfully closed anonymously."))
+            await ctx.send(Embed(f"{result}."))
         except discord.HTTPException:
             pass
 

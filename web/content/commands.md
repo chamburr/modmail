@@ -150,17 +150,20 @@ Close the channel anonymously.
 - Usage: `[reason]`
 - Alias: ac
 
+## silentclose
+
+Close the channel without notifying the user. The closing message and the reason are not sent to the
+user, but the ticket is still logged.
+
+- Usage: `[reason]`
+
 ## closeall
 
-Close all of the channels.
+Close all of the channels. Use `anonymous` to close them anonymously, or `silent` to close them
+without notifying the users.
 
-- Usage: `[reason]`
-
-## acloseall
-
-Close all of the channels anonymously.
-
-- Usage: `[reason]`
+- Usage: `[silent|anonymous] [reason]`
+- Alias: acloseall (same as `closeall anonymous`)
 
 ## blacklist
 
