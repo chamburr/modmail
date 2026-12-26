@@ -33,9 +33,7 @@ class Core(commands.Cog):
     async def reply(self, ctx: Context, *, message: str) -> None:
         reply = copy.copy(ctx.message)
         reply.content = message
-        await self.bot.cogs["ModMailEvents"].send_mail_mod(
-            reply, ctx.prefix, anon=False, ctx=ctx
-        )
+        await self.bot.cogs["ModMailEvents"].send_mail_mod(reply, ctx.prefix, anon=False, ctx=ctx)
 
     @checks.is_modmail_channel()
     @checks.in_database()
@@ -47,9 +45,7 @@ class Core(commands.Cog):
     async def areply(self, ctx: Context, *, message: str) -> None:
         reply = copy.copy(ctx.message)
         reply.content = message
-        await self.bot.cogs["ModMailEvents"].send_mail_mod(
-            reply, ctx.prefix, anon=True, ctx=ctx
-        )
+        await self.bot.cogs["ModMailEvents"].send_mail_mod(reply, ctx.prefix, anon=True, ctx=ctx)
 
     @checks.is_modmail_channel()
     @checks.in_database()
