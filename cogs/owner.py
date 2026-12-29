@@ -147,7 +147,11 @@ class Owner(commands.Cog):
         await ctx.send(Embed("Successfully unbanned that user from the bot."))
 
     @checks.is_owner()
-    @commands.command(description="Ban a server from the bot", usage="banserver <server ID>")
+    @commands.command(
+        description="Ban a server from the bot",
+        usage="banserver <server ID>",
+        extras={"confirm": "This will ban the server from the bot."},
+    )
     async def banserver(self, ctx: Context, *, guild: GuildConverter) -> None:
         async with self.bot.pool.acquire() as conn:
             await conn.execute("INSERT INTO ban VALUES ($1, $2)", guild.id, 1)

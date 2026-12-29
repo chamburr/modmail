@@ -24,11 +24,11 @@ EXPECTED_COMMANDS = {
     "banserver", "banuser", "bash", "blacklist", "blacklistclear", "category", "close", "closeall",
     "closingmessage", "commandonly", "confirmation", "console", "createinvite", "echo", "eval",
     "givepremium", "greetingmessage", "help", "invite", "invoke", "logging", "loggingplus", "new",
-    "partners", "permissions", "ping", "pingrole", "prefix", "premium", "premiumassign",
+    "panel", "partners", "permissions", "ping", "pingrole", "prefix", "premium", "premiumassign",
     "premiumremove", "premiumstatus", "reply", "restart", "send", "serverinfo", "setup",
-    "sharedservers", "snippet", "snippetadd", "snippetclear", "snippetremove", "source", "sql",
-    "stats", "support", "toggle", "transferpremium", "unbanserver", "unbanuser", "userinfo",
-    "viewblacklist", "viewconfig", "viewpremium", "viewsnippet", "website", "whitelist",
+    "sharedservers", "snippet", "snippetadd", "snippetclear", "snippetedit", "snippetremove",
+    "source", "sql", "stats", "support", "toggle", "transferpremium", "unbanserver", "unbanuser",
+    "userinfo", "viewblacklist", "viewconfig", "viewpremium", "viewsnippet", "website", "whitelist",
     "wipepremium",
 }  # fmt: skip
 
@@ -79,7 +79,7 @@ async def test_slash_commands_are_registered_only_when_changed(h: Any) -> None:
 
     assert await h.bot.sync_slash_commands() is True
     assert len(h.http.find("PUT", registrations)) == 1
-    assert len(h.http.find("PUT", registrations)[0].body) == 46
+    assert len(h.http.find("PUT", registrations)[0].body) == 42
 
     assert await h.bot.sync_slash_commands() is False
     assert len(h.http.find("PUT", registrations)) == 1
@@ -143,7 +143,29 @@ async def test_slash_command_payload_is_valid(h: Any) -> None:
         "assign", "info", "remove", "status", "view",
     ]  # fmt: skip
     assert by_name["premium"]["options"][0]["options"] == [
-        {"type": 3, "name": "guild", "description": "The guild.", "required": False}
+        {
+            "type": 3,
+            "name": "guild",
+            "description": "The server ID. Leave empty for the current server.",
+            "required": False,
+        }
+    ]
+    assert by_name["category"]["contexts"] == [0]
+    assert by_name["category"]["options"] == [
+        {
+            "type": 7,
+            "name": "category",
+            "description": "The category.",
+            "required": False,
+            "channel_types": [4],
+        },
+        {
+            "type": 3,
+            "name": "name",
+            "description": "The category name.",
+            "required": False,
+            "max_length": 100,
+        },
     ]
     for name in ("premiumassign", "premiumremove", "premiumstatus", "viewpremium"):
         assert name not in names

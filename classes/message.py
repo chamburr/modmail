@@ -37,7 +37,32 @@ def interaction_body(content: Any = None, **kwargs: Any) -> dict[str, Any]:
     if content is not None:
         body["content"] = str(content)
 
+    if kwargs.get("components") is not None:
+        body["components"] = kwargs["components"]
+
+    if kwargs.get("flags") is not None:
+        body["flags"] = kwargs["flags"]
+
     return body
+
+
+class RawView:
+    __discord_ui_view__ = True
+
+    def __init__(self, components: list[dict[str, Any]]) -> None:
+        self.components = components
+
+    def to_components(self) -> list[dict[str, Any]]:
+        return self.components
+
+    def is_finished(self) -> bool:
+        return True
+
+    def is_dispatchable(self) -> bool:
+        return False
+
+    def has_components_v2(self) -> bool:
+        return False
 
 
 @flatten_handlers
@@ -174,6 +199,10 @@ class Message(message.Message):
             kwargs["embed"] = content
         elif content is not None:
             kwargs["content"] = content
+
+        components = kwargs.pop("components", None)
+        if components is not None:
+            kwargs["view"] = RawView(components)
 
         params = handle_message_parameters(**kwargs)
         data = await self._state.http.edit_message(self.channel.id, self.id, params=params)

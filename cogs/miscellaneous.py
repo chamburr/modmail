@@ -22,6 +22,10 @@ class Miscellaneous(commands.Cog):
     @commands.command(
         description="Show your permissions or the member specified.",
         usage="permissions [member]",
+        extras={
+            "ephemeral": True,
+            "options": {"member": {"description": "The member to show. Defaults to you."}},
+        },
         aliases=["perms"],
     )
     async def permissions(self, ctx: Context, member: MemberConverter = None) -> None:
@@ -47,6 +51,7 @@ class Miscellaneous(commands.Cog):
     @commands.command(
         description="Show some information about yourself or the member specified.",
         usage="userinfo [member]",
+        extras={"options": {"member": {"description": "The member to show. Defaults to you."}}},
         aliases=["memberinfo"],
     )
     async def userinfo(self, ctx: Context, *, member: MemberConverter = None) -> None:

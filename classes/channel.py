@@ -13,6 +13,7 @@ from discord.permissions import Permissions
 
 from classes.embed import Embed
 from classes.invite import Invite
+from classes.message import RawView
 
 if TYPE_CHECKING:
     from classes.guild import Guild
@@ -100,6 +101,10 @@ class TextChannel(channel.TextChannel):
         return base
 
     async def send(self, content: Any = None, **kwargs: Any) -> discord.Message:
+        components = kwargs.pop("components", None)
+        if components is not None:
+            kwargs["view"] = RawView(components)
+
         if isinstance(content, Embed):
             return await super().send(embed=content, **kwargs)
         return await super().send(content, **kwargs)
@@ -113,6 +118,10 @@ class DMChannel(channel.DMChannel):
         self.id = int(data["id"])
 
     async def send(self, content: Any = None, **kwargs: Any) -> discord.Message:
+        components = kwargs.pop("components", None)
+        if components is not None:
+            kwargs["view"] = RawView(components)
+
         if isinstance(content, Embed):
             return await super().send(embed=content, **kwargs)
         return await super().send(content, **kwargs)

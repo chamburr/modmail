@@ -49,6 +49,8 @@ async def test_ban_and_unban_server(h: Any) -> None:
     h.setup_guild()
     h.add_guild(OTHER_GUILD_ID, name="Other Server")
     await h.guild_message(f"=banserver {OTHER_GUILD_ID}")
+    assert h.db.ban == set()
+    await h.confirm()
     assert h.db.ban == {(OTHER_GUILD_ID, 1)}
     assert h.redis.members("banned_guilds") == {str(OTHER_GUILD_ID)}
 
@@ -60,6 +62,7 @@ async def test_ban_and_unban_server(h: Any) -> None:
     assert h.find_embed(contains="That server is not banned.")
 
     await h.guild_message("=banserver 5")
+    await h.confirm()
     assert h.find_embed(title="Invalid Arguments")
 
 
@@ -132,6 +135,8 @@ async def test_echo_to_channel(h: Any) -> None:
 async def test_restart(h: Any) -> None:
     h.setup_guild()
     await h.guild_message("=restart", author=ADMIN_ID)
+    assert h.session.posts == []
+    await h.confirm(user=ADMIN_ID)
     assert h.find_embed(contains="Restarting...")
     assert [x[0] for x in h.session.posts] == ["http://127.0.0.1:6002/restart"]
 
@@ -273,6 +278,7 @@ async def test_wipepremium(h: Any, premium_enabled: None) -> None:
     h.db.premium[USER_ID] = {"guild": [GUILD_ID], "expiry": None}
     h.db.snippet[(GUILD_ID, "a")] = {"guild": GUILD_ID, "name": "a", "content": "b", "author": 1}
     await h.guild_message(f"=wipepremium {USER_ID}", author=ADMIN_ID)
+    await h.confirm(user=ADMIN_ID)
 
     assert h.db.premium == {}
     assert h.db.snippet == {}
@@ -346,9 +352,12 @@ async def test_premium_assign_view_and_remove(h: Any, premium_enabled: None) -> 
     assert embed["description"] == f"Test Server `{GUILD_ID}`"
 
     await h.guild_message("=premiumremove 5", author=USER_ID)
+    await h.confirm(user=USER_ID)
     assert h.find_embed(contains="You did not assign premium to the server.")
 
     await h.guild_message(f"=premiumremove {GUILD_ID}", author=USER_ID)
+    assert h.db.premium[USER_ID]["guild"] == [GUILD_ID]
+    await h.confirm(user=USER_ID)
     assert h.db.premium[USER_ID]["guild"] == []
     assert h.db.data[GUILD_ID]["welcome"] is None
     assert h.find_embed(contains="The server no longer has premium.")
