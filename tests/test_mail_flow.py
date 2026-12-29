@@ -850,6 +850,45 @@ async def test_anonymous_close(h: Any) -> None:
     assert h.http.sent(LOG_CH)[0].embed["author"]["name"] == "moderator (Anonymous)"
 
 
+async def test_silent_close(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    h.db.set_data(GUILD_ID, goodbye="Bye {username}")
+    await h.guild_message("=silentclose spam", author=MOD_ID, channel=TICKET_CH)
+
+    assert h.http.sent(TICKET_CH)[0].embed["description"] == "Closing ticket..."
+    assert h.http.find("DELETE", rf"^/channels/{TICKET_CH}$")
+    assert not h.http.sent(DM_CH)
+
+    log = h.http.sent(LOG_CH)
+    assert len(log) == 1
+    assert log[0].embed["title"] == "Ticket Closed"
+    assert log[0].embed["description"] == "spam"
+    assert log[0].embed["author"]["name"] == "moderator (Silent)"
+    assert log[0].embed["footer"]["text"] == f"alice | {USER_ID}"
+
+
+async def test_silent_close_with_advanced_logging(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    h.db.set_data(GUILD_ID, loggingplus=2)
+    h.http.history[TICKET_CH] = [
+        bot_embed_message(
+            TICKET_CH,
+            901,
+            title="Message Received",
+            description="It is broken",
+            footer={"text": f"alice | {USER_ID}"},
+        ),
+    ]
+    await h.guild_message("=silentclose", author=MOD_ID, channel=TICKET_CH)
+
+    assert not h.http.sent(DM_CH)
+    log = h.http.sent(LOG_CH)[0]
+    assert log.files == [f"modmail_log_{USER_ID}.txt"]
+    assert field(h.http.edits(LOG_CH)[0].embed, "Message Logs")
+
+
 async def test_close_sends_closing_message(h: Any) -> None:
     h.setup_guild()
     h.add_ticket()
@@ -929,6 +968,45 @@ async def test_close_with_advanced_logging(h: Any) -> None:
     assert field(edit, "AI Summary") is None
 
 
+@pytest.mark.parametrize(
+    "command, closing",
+    [
+        ("=close all sorted", "moderator (Staff): Closed the ticket: all sorted"),
+        ("=aclose", "moderator (Staff): Closed the ticket: No reason was provided."),
+        ("=silentclose spam", "moderator (Comment): Closed the ticket silently: spam"),
+    ],
+)
+async def test_close_adds_closing_line_to_transcript(h: Any, command: str, closing: str) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    h.db.set_data(GUILD_ID, loggingplus=1)
+    h.bot.ai = object()
+    prompts = []
+
+    async def ai_generate(prompt: str) -> str:
+        prompts.append(prompt)
+        return "A summary."
+
+    h.bot.ai_generate = ai_generate
+    h.http.history[TICKET_CH] = [
+        bot_embed_message(
+            TICKET_CH,
+            901,
+            title="Message Received",
+            description="It is broken",
+            footer={"text": f"alice | {USER_ID}"},
+        ),
+    ]
+    await h.guild_message(command, author=MOD_ID, channel=TICKET_CH)
+
+    lines = prompts[0].split("Full transcript:\n")[1].strip().split("\n")
+    assert len(lines) == 2
+    assert lines[0].endswith("alice (User): It is broken")
+    assert lines[1].endswith(closing)
+    assert re.match(r"^\[[0-9-]{10} [0-9:]{8}\] [^\n#]* \((User|Staff|Comment)\):", lines[1])
+    assert field(h.http.edits(LOG_CH)[0].embed, "AI Summary") == "A summary."
+
+
 async def test_generate_history(h: Any) -> None:
     h.setup_guild()
     h.add_ticket()
@@ -991,14 +1069,88 @@ async def test_closeall(h: Any) -> None:
     assert h.find_embed(contains="All tickets are successfully closed.")
 
 
-async def test_acloseall(h: Any) -> None:
+async def test_closeall_anonymous(h: Any) -> None:
     h.setup_guild()
     h.add_ticket()
-    await h.guild_message("=acloseall", author=MOD_ID)
+    await h.guild_message("=closeall anonymous bye for now", author=MOD_ID)
+
+    prompt = h.find_embed(title="Confirmation", channel=GENERAL_CH)
+    assert prompt["description"] == "This will close every open ticket in this server anonymously."
+    assert field(prompt, "Reason") == "bye for now"
     await h.confirm(user=MOD_ID)
 
-    assert "author" not in h.http.sent(DM_CH)[0].embed
+    closed = h.http.sent(DM_CH)[0].embed
+    assert "author" not in closed
+    assert closed["description"] == "bye for now"
+    assert h.http.sent(LOG_CH)[0].embed["author"]["name"] == "moderator (Anonymous)"
     assert h.find_embed(contains="All tickets are successfully closed anonymously.")
+
+
+async def test_acloseall_alias(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    await h.guild_message("=acloseall silent hours", author=MOD_ID)
+
+    prompt = h.find_embed(title="Confirmation", channel=GENERAL_CH)
+    assert prompt["description"] == "This will close every open ticket in this server anonymously."
+    assert field(prompt, "Reason") == "silent hours"
+    await h.confirm(user=MOD_ID)
+
+    closed = h.http.sent(DM_CH)[0].embed
+    assert "author" not in closed
+    assert closed["description"] == "silent hours"
+    assert h.http.sent(LOG_CH)[0].embed["author"]["name"] == "moderator (Anonymous)"
+    assert h.find_embed(contains="All tickets are successfully closed anonymously.")
+
+
+async def test_closeall_silent(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    h.db.set_data(GUILD_ID, goodbye="Bye {username}")
+    await h.guild_message("=closeall SILENT raid cleanup", author=MOD_ID)
+
+    prompt = h.find_embed(title="Confirmation", channel=GENERAL_CH)
+    assert prompt["description"] == (
+        "This will close every open ticket in this server without notifying the users."
+    )
+    assert field(prompt, "Reason") == "raid cleanup"
+    await h.confirm(user=MOD_ID)
+
+    assert h.http.find("DELETE", rf"^/channels/{TICKET_CH}$")
+    assert not h.http.sent(DM_CH)
+    log = h.http.sent(LOG_CH)[0].embed
+    assert log["description"] == "raid cleanup"
+    assert log["author"]["name"] == "moderator (Silent)"
+    assert h.find_embed(contains="All tickets are successfully closed silently.")
+
+
+async def test_closeall_silent_without_reason(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    await h.guild_message("=closeall silent", author=MOD_ID)
+    assert field(h.find_embed(title="Confirmation"), "Reason") == "No reason was provided."
+    await h.confirm(user=MOD_ID)
+
+    assert not h.http.sent(DM_CH)
+    assert h.http.sent(LOG_CH)[0].embed["description"] == "No reason was provided."
+
+
+async def test_closeall_slash_mode(h: Any) -> None:
+    from utils import tools
+
+    entry = [x for x in tools.build_slash_commands(h.bot) if x["name"] == "closeall"][0]
+    assert [x["name"] for x in entry["options"]] == ["mode", "reason"]
+    assert all(x["required"] is False for x in entry["options"])
+    assert [x["value"] for x in entry["options"][0]["choices"]] == ["silent", "anonymous"]
+
+    h.setup_guild()
+    h.add_ticket()
+    await h.interaction("closeall", {"mode": "silent", "reason": "raid cleanup"}, user=MOD_ID)
+    await h.component("confirm:yes", h.last_message_id(0), user=MOD_ID)
+
+    assert h.http.find("DELETE", rf"^/channels/{TICKET_CH}$")
+    assert not h.http.sent(DM_CH)
+    assert h.http.sent(LOG_CH)[0].embed["description"] == "raid cleanup"
 
 
 async def test_close_requires_manage_channels(h: Any) -> None:
