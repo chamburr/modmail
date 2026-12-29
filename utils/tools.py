@@ -33,6 +33,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+ATTACHMENT_LIMIT = 20 * 1024 * 1024
+ATTACHMENT_ERROR = "Each attachment can be at most 20 MB. Please try again."
+UPLOAD_ERROR = (
+    "The attachments are too large to send. Please try again with smaller or fewer attachments."
+)
+
 
 def create_fake_user(user_id: int | str | None) -> User:
     return User(
@@ -702,6 +708,14 @@ def get_modmail_user(channel: TextChannel) -> User:
 
 def get_modmail_channel(bot: ModMail, channel: TextChannel) -> DMChannel:
     return create_fake_channel(bot, channel.topic.replace("ModMail Channel ", "").split(" ")[1])
+
+
+def attachments_too_large(message: Message) -> bool:
+    return any(x.size > ATTACHMENT_LIMIT for x in message.attachments)
+
+
+def is_too_large(error: discord.HTTPException) -> bool:
+    return error.status == 413 or error.code == 40005
 
 
 def add_stickers(embed: Embed, message: Message) -> None:

@@ -350,6 +350,79 @@ async def test_empty_message_with_attachment(h: Any, monkeypatch: pytest.MonkeyP
     assert h.http.sent(TICKET_CH)[0].files == ["cat.png"]
 
 
+async def test_oversized_attachment_does_not_open_ticket(
+    h: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEFAULT_SERVER", str(GUILD_ID))
+    h.setup_guild()
+    await h.dm_message("big one", attachments={"video.mp4": 20 * 1024 * 1024 + 1})
+
+    assert not h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")
+    dm = h.http.sent(DM_CH)
+    assert len(dm) == 1
+    assert "at most 20 MB" in dm[0].embed["description"]
+
+
+async def test_oversized_attachment_skips_confirmation(h: Any) -> None:
+    h.setup_guild()
+    previous_conversation(h)
+    await h.dm_message("big one", attachments={"video.mp4": 20 * 1024 * 1024 + 1})
+
+    dm = h.http.sent(DM_CH)
+    assert len(dm) == 1
+    assert "at most 20 MB" in dm[0].embed["description"]
+
+
+async def test_oversized_attachment_in_existing_ticket(
+    h: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEFAULT_SERVER", str(GUILD_ID))
+    h.setup_guild()
+    h.add_ticket()
+    await h.dm_message("", attachments={"ok.png": 4, "video.mp4": 20 * 1024 * 1024 + 1})
+
+    assert not h.http.sent(TICKET_CH)
+    assert "at most 20 MB" in h.http.sent(DM_CH)[0].embed["description"]
+
+
+async def test_payload_too_large_removes_new_ticket(
+    h: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEFAULT_SERVER", str(GUILD_ID))
+    h.setup_guild()
+    h.http.fail(
+        "POST",
+        rf"^/channels/{DM_CH}/messages$",
+        http_error(413, "Request entity too large", 40005),
+        uploads=True,
+    )
+    await h.dm_message("many files", attachments=["a.png", "b.png"])
+
+    assert len(h.http.find("POST", rf"^/guilds/{GUILD_ID}/channels$")) == 1
+    assert len(h.http.find("DELETE", r"^/channels/\d+$")) == 1
+    assert "Message Received" not in [x.get("title") for x in h.http.embeds()]
+    assert "too large to send" in h.http.sent(DM_CH)[-1].embed["description"]
+
+
+async def test_payload_too_large_keeps_existing_ticket(
+    h: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEFAULT_SERVER", str(GUILD_ID))
+    h.setup_guild()
+    h.add_ticket()
+    h.http.fail(
+        "POST",
+        rf"^/channels/{DM_CH}/messages$",
+        http_error(400, "Request entity too large", 40005),
+        uploads=True,
+    )
+    await h.dm_message("many files", attachments=["a.png", "b.png"])
+
+    assert not h.http.find("DELETE", rf"^/channels/{TICKET_CH}$")
+    assert not h.http.sent(TICKET_CH)
+    assert "too large to send" in h.http.sent(DM_CH)[-1].embed["description"]
+
+
 async def test_reply_type_dm_is_forwarded(h: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DEFAULT_SERVER", str(GUILD_ID))
     h.setup_guild()
@@ -593,6 +666,31 @@ async def test_staff_message_with_attachments(h: Any) -> None:
     echo = h.http.sent(TICKET_CH)[0]
     assert echo.files == ["fix.png"]
     assert field(echo.embed, "Attachment 1").endswith("/fix.png")
+
+
+async def test_staff_oversized_attachment_is_rejected(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    data = await h.guild_message(
+        "", author=MOD_ID, channel=TICKET_CH, attachments={"video.mp4": 20 * 1024 * 1024 + 1}
+    )
+
+    assert not h.http.sent(DM_CH)
+    assert "at most 20 MB" in h.http.sent(TICKET_CH)[0].embed["description"]
+    assert not h.http.find("DELETE", rf"^/channels/{TICKET_CH}/messages/{data['id']}$")
+
+
+async def test_staff_payload_too_large_is_reported(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    h.http.fail(
+        "POST", rf"^/channels/{DM_CH}/messages$", http_error(413, "Request entity too large", 40005)
+    )
+    await h.guild_message("", author=MOD_ID, channel=TICKET_CH, attachments=["fix.png"])
+
+    echo = h.http.sent(TICKET_CH)
+    assert len(echo) == 1
+    assert "too large to send" in echo[0].embed["description"]
 
 
 async def test_anonymous_mode(h: Any) -> None:

@@ -19,8 +19,6 @@ from utils.converters import GuildConverter
 
 log = logging.getLogger(__name__)
 
-ATTACHMENT_LIMIT = 10 * 1024 * 1024
-
 
 class DirectMessageEvents(commands.Cog, name="Direct Message"):
     def __init__(self, bot: ModMail) -> None:
@@ -32,6 +30,10 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
 
         if not guild:
             await message.channel.send(ErrorEmbed("The server was not found."))
+            return False
+
+        if tools.attachments_too_large(message):
+            await message.channel.send(ErrorEmbed(tools.ATTACHMENT_ERROR))
             return False
 
         try:
@@ -64,6 +66,8 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
             if tools.is_modmail_channel(text_channel, message.author.id):
                 channel = text_channel
                 break
+
+        created = channel is None
 
         if channel is None:
             if data[12] is not None:
@@ -226,7 +230,17 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
             await file.save(saved_file)
             files.append(discord.File(saved_file, file.filename))
 
-        dm_message = await message.channel.send(embed, files=files)
+        try:
+            dm_message = await message.channel.send(embed, files=files)
+        except discord.HTTPException as e:
+            if not tools.is_too_large(e):
+                raise
+
+            if created:
+                await channel.delete()
+
+            await message.channel.send(ErrorEmbed(tools.UPLOAD_ERROR))
+            return False
 
         embed.title = "Message Received"
         embed.set_footer(
@@ -290,10 +304,8 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
             await interaction.edit(error)
             return
 
-        if any(x.get("size", 0) > ATTACHMENT_LIMIT for x in interaction.attachments):
-            await interaction.edit(
-                ErrorEmbed("Each attachment can be at most 10 MB. Please try again.")
-            )
+        if any(x.get("size", 0) > tools.ATTACHMENT_LIMIT for x in interaction.attachments):
+            await interaction.edit(ErrorEmbed(tools.ATTACHMENT_ERROR))
             return
 
         guild = await self.bot.get_guild(interaction.guild_id)
@@ -379,7 +391,7 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
                         components.file_upload(
                             "attachments", min_values=0, max_values=10, required=False
                         ),
-                        "Optional. Up to 10 files, each at most 10 MB.",
+                        "Optional. Up to 10 files, each at most 20 MB.",
                     ),
                 )
             )
@@ -463,6 +475,10 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
 
         if await tools.is_user_banned(self.bot, message.author):
             await message.channel.send(ErrorEmbed("You are banned from this bot."))
+            return
+
+        if tools.attachments_too_large(message):
+            await message.channel.send(ErrorEmbed(tools.ATTACHMENT_ERROR))
             return
 
         guild = None

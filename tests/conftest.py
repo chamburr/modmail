@@ -443,15 +443,15 @@ class FakeDiscord:
         self.users: dict[int, dict[str, Any]] = dict(USERS)
         self.invites: dict[int, list[dict[str, Any]]] = {}
         self.user_guilds: list[dict[str, Any]] = []
-        self.failures: list[tuple[str, str, Exception]] = []
+        self.failures: list[tuple[str, str, Exception, bool]] = []
         self._next_id = 2000000000000000000
 
     def next_id(self) -> int:
         self._next_id += 1
         return self._next_id
 
-    def fail(self, method: str, pattern: str, error: Exception) -> None:
-        self.failures.append((method, pattern, error))
+    def fail(self, method: str, pattern: str, error: Exception, uploads: bool = False) -> None:
+        self.failures.append((method, pattern, error, uploads))
 
     def find(self, method: str | None = None, pattern: str | None = None) -> list[Call]:
         return [
@@ -551,7 +551,9 @@ class FakeDiscord:
         call = Call(route.method, route.path, path, kwargs)
         self.calls.append(call)
 
-        for method, pattern, error in self.failures:
+        for method, pattern, error, uploads in self.failures:
+            if uploads and not call.files:
+                continue
             if method == call.method and re.search(pattern, path):
                 raise error
 
@@ -901,9 +903,11 @@ class Harness:
         author: int,
         channel: int,
         guild: int | None = None,
-        attachments: list[str] | None = None,
+        attachments: list[str] | dict[str, int] | None = None,
         **extra: Any,
     ) -> dict[str, Any]:
+        if not isinstance(attachments, dict):
+            attachments = dict.fromkeys(attachments or [], 4)
         self._message_id += 1
         data: dict[str, Any] = {
             "id": str(self._message_id),
@@ -920,12 +924,12 @@ class Harness:
                 {
                     "id": str(self._message_id + 500 + index),
                     "filename": filename,
-                    "size": 4,
+                    "size": size,
                     "url": f"https://cdn.test/attachments/{channel}/{index}/{filename}",
                     "proxy_url": f"https://media.test/attachments/{channel}/{index}/{filename}",
                     "content_type": "image/png",
                 }
-                for index, filename in enumerate(attachments or [])
+                for index, (filename, size) in enumerate(attachments.items())
             ],
             "embeds": [],
             "pinned": False,
