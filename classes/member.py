@@ -28,6 +28,7 @@ class Member(member.Member):
         self._roles = utils.SnowflakeList(map(int, data.get("roles", [])))
         self.nick = data.get("nick", None)
         self._avatar = data.get("avatar")
+        self.timed_out_until = utils.parse_time(data.get("communication_disabled_until"))
 
     async def guild_permissions(
         self,

@@ -80,6 +80,8 @@ DATA_COLUMNS = [
     "commandonly",
     "toggle",
     "aiprompt",
+    "blacklistrole",
+    "blocktimeout",
 ]
 
 
@@ -222,6 +224,8 @@ class FakePool:
             "commandonly": False,
             "toggle": None,
             "aiprompt": None,
+            "blacklistrole": [],
+            "blocktimeout": False,
         }
 
     @staticmethod

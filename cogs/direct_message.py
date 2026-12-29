@@ -55,9 +55,15 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
             )
             return False
 
-        if message.author.id in data[9]:
+        if tools.is_blacklisted(data, member.id, member._roles):
             await message.channel.send(
                 ErrorEmbed("That server has blacklisted you from sending a message there.")
+            )
+            return False
+
+        if tools.is_timeout_blocked(data, member.timed_out_until):
+            await message.channel.send(
+                ErrorEmbed("You are timed out in that server and cannot send a message there.")
             )
             return False
 
@@ -286,8 +292,15 @@ class DirectMessageEvents(commands.Cog, name="Direct Message"):
                 "A ModMail category is not found. The bot is not set up properly in the server."
             )
 
-        if interaction.user_id in data[9]:
+        member = interaction.member or {}
+
+        if tools.is_blacklisted(data, interaction.user_id, member.get("roles", [])):
             return ErrorEmbed("This server has blacklisted you from creating a ticket.")
+
+        if tools.is_timeout_blocked(
+            data, discord.utils.parse_time(member.get("communication_disabled_until"))
+        ):
+            return ErrorEmbed("You are timed out in this server and cannot create a ticket.")
 
         if data[12] is not None:
             return ErrorEmbed(

@@ -86,6 +86,15 @@ class ModMailEvents(commands.Cog):
             )
             return
 
+        if any(role in data[14] for role in member._roles):
+            await message.channel.send(
+                ErrorEmbed(
+                    "That user has a blacklisted role and cannot be sent a message here. You need "
+                    "to whitelist the role before you can send them a message."
+                )
+            )
+            return
+
         if snippet is True:
             message.content = tools.tag_format(message.content, member)
 

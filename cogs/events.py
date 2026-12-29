@@ -248,7 +248,13 @@ class Events(commands.Cog):
         except commands.CommandError:
             return False
 
-        embed = Embed("Confirmation", ctx.command.extras["confirm"])
+        confirm = ctx.command.extras["confirm"]
+        if callable(confirm):
+            confirm = confirm(content[len(ctx.invoked_with) :].strip())
+            if confirm is None:
+                return False
+
+        embed = Embed("Confirmation", confirm)
         if "reason" in ctx.command.clean_params:
             reason = content[len(ctx.invoked_with) :].strip()
             embed.add_field("Reason", reason[:1024] if reason else "No reason was provided.")

@@ -21,7 +21,8 @@ EXPECTED_COGS = {
 
 EXPECTED_COMMANDS = {
     "accessrole", "aclose", "acloseall", "aiprompt", "aireply", "anonymous", "areply", "asnippet",
-    "banserver", "banuser", "bash", "blacklist", "blacklistclear", "category", "close", "closeall",
+    "banserver", "banuser", "bash", "blacklist", "blacklistclear", "blocktimeout", "category",
+    "close", "closeall",
     "closingmessage", "commandonly", "confirmation", "console", "createinvite", "echo", "eval",
     "givepremium", "greetingmessage", "help", "invite", "invoke", "logging", "loggingplus", "new",
     "panel", "partners", "permissions", "ping", "pingrole", "prefix", "premium", "premiumassign",
@@ -79,7 +80,7 @@ async def test_slash_commands_are_registered_only_when_changed(h: Any) -> None:
 
     assert await h.bot.sync_slash_commands() is True
     assert len(h.http.find("PUT", registrations)) == 1
-    assert len(h.http.find("PUT", registrations)[0].body) == 42
+    assert len(h.http.find("PUT", registrations)[0].body) == 43
 
     assert await h.bot.sync_slash_commands() is False
     assert len(h.http.find("PUT", registrations)) == 1
