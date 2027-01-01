@@ -38,7 +38,13 @@ class Events(commands.Cog):
 
         return tools.get_slash_command(self.bot, name), options
 
-    def _payload(self, data: dict[str, Any], content: str, **extra: Any) -> dict[str, Any]:
+    def _payload(
+        self,
+        data: dict[str, Any],
+        content: str,
+        attachments: list[dict[str, Any]] | None = None,
+        **extra: Any,
+    ) -> dict[str, Any]:
         payload = {
             "id": data["id"],
             "channel_id": data["channel_id"],
@@ -50,7 +56,7 @@ class Events(commands.Cog):
             "pinned": False,
             "mention_everyone": False,
             "tts": False,
-            "attachments": [],
+            "attachments": attachments or [],
             "embeds": [],
             "_interaction": {
                 "id": data["id"],
@@ -105,18 +111,32 @@ class Events(commands.Cog):
             return True
 
     def _command_payload(
-        self, data: dict[str, Any], command: commands.Command, args: str = ""
+        self,
+        data: dict[str, Any],
+        command: commands.Command,
+        args: str = "",
+        attachments: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         payload = self._payload(
-            data, f"{command.name}{args}", acked=False, ephemeral=tools.is_ephemeral(command)
+            data,
+            f"{command.name}{args}",
+            attachments,
+            acked=False,
+            ephemeral=tools.is_ephemeral(command),
         )
         arm(self.bot, payload["_interaction"])
         return payload
 
     async def run_command(
-        self, data: dict[str, Any], command: commands.Command, args: str = ""
+        self,
+        data: dict[str, Any],
+        command: commands.Command,
+        args: str = "",
+        attachments: list[dict[str, Any]] | None = None,
     ) -> None:
-        await self.bot.state.parse_message_create(self._command_payload(data, command, args), None)
+        await self.bot.state.parse_message_create(
+            self._command_payload(data, command, args, attachments), None
+        )
 
     async def _handle_command(self, data: dict[str, Any]) -> None:
         command, options = self._resolve_command(data)
@@ -238,7 +258,10 @@ class Events(commands.Cog):
             return
 
         await self.run_command(
-            interaction.data, command, tools.build_arguments(command, interaction.fields)
+            interaction.data,
+            command,
+            tools.build_arguments(command, interaction.fields),
+            interaction.attachments,
         )
 
     async def _request_confirmation(self, ctx: Context, content: str) -> bool:

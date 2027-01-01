@@ -971,9 +971,9 @@ async def test_close_with_advanced_logging(h: Any) -> None:
 @pytest.mark.parametrize(
     "command, closing",
     [
-        ("=close all sorted", "moderator (Staff): Closed the ticket: all sorted"),
-        ("=aclose", "moderator (Staff): Closed the ticket: No reason was provided."),
-        ("=silentclose spam", "moderator (Comment): Closed the ticket silently: spam"),
+        ("=close all sorted", "moderator (Action): Closed the ticket: all sorted"),
+        ("=aclose", "moderator (Action): Closed the ticket: No reason was provided."),
+        ("=silentclose spam", "moderator (Action): Closed the ticket silently: spam"),
     ],
 )
 async def test_close_adds_closing_line_to_transcript(h: Any, command: str, closing: str) -> None:
@@ -1003,7 +1003,7 @@ async def test_close_adds_closing_line_to_transcript(h: Any, command: str, closi
     assert len(lines) == 2
     assert lines[0].endswith("alice (User): It is broken")
     assert lines[1].endswith(closing)
-    assert re.match(r"^\[[0-9-]{10} [0-9:]{8}\] [^\n#]* \((User|Staff|Comment)\):", lines[1])
+    assert re.match(r"^\[[0-9-]{10} [0-9:]{8}\] [^\n#]* \((User|Staff|Comment|Action)\):", lines[1])
     assert field(h.http.edits(LOG_CH)[0].embed, "AI Summary") == "A summary."
 
 
@@ -1039,7 +1039,7 @@ async def test_generate_history(h: Any) -> None:
     assert lines[1].endswith("moderator (Staff): We are on it")
     assert lines[2].endswith("moderator (Comment): internal note")
     parser = re.compile(
-        r"^\[([0-9-]{10} [0-9:]{8})\] ([^\n#]*)#?([0-9]{0,4}) \((User|Staff|Comment)\):"
+        r"^\[([0-9-]{10} [0-9:]{8})\] ([^\n#]*)#?([0-9]{0,4}) \((User|Staff|Comment|Action)\):"
     )
     assert all(parser.match(line) for line in lines), lines
 
@@ -1168,11 +1168,52 @@ async def test_blacklist_from_ticket(h: Any) -> None:
     h.add_ticket()
     await h.guild_message("=blacklist", author=MOD_ID, channel=TICKET_CH)
     assert h.db.data[GUILD_ID]["blacklist"] == [USER_ID]
-    assert h.find_embed(contains="The user is blacklisted successfully.")
+    embed = h.find_embed(contains="The user is blacklisted successfully.")
+    assert embed["title"] == "User Blacklisted"
+    assert embed["author"]["name"] == "moderator"
 
     await h.guild_message("=whitelist", author=MOD_ID, channel=TICKET_CH)
     assert h.db.data[GUILD_ID]["blacklist"] == []
-    assert h.find_embed(contains="The user is whitelisted successfully.")
+    assert "title" not in h.find_embed(contains="The user is whitelisted successfully.")
+
+
+async def test_blacklist_of_another_user_from_ticket(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    await h.guild_message(f"=blacklist {OWNER_ID}", author=MOD_ID, channel=TICKET_CH)
+    assert h.db.data[GUILD_ID]["blacklist"] == [OWNER_ID]
+    assert "title" not in h.find_embed(contains="The user is blacklisted successfully.")
+
+
+async def test_blacklist_is_recorded_in_history(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    h.http.history[TICKET_CH] = [
+        bot_embed_message(
+            TICKET_CH,
+            903,
+            description="The user is whitelisted successfully.",
+        ),
+        bot_embed_message(
+            TICKET_CH,
+            902,
+            title="User Blacklisted",
+            description="The user is blacklisted successfully.",
+            author={"name": "moderator"},
+        ),
+        bot_embed_message(
+            TICKET_CH,
+            901,
+            title="Message Received",
+            description="It is broken",
+            footer={"text": f"alice | {USER_ID}"},
+        ),
+    ]
+    channel = await h.bot.get_channel(TICKET_CH)
+    lines = (await h.bot.cogs["Core"].generate_history(channel)).strip().split("\n")
+
+    assert len(lines) == 2
+    assert lines[1].endswith("moderator (Action): Blacklisted the user.")
 
 
 async def test_blacklist_by_argument(h: Any) -> None:

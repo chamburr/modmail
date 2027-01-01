@@ -21,6 +21,9 @@ from utils.converters import RoleConverter, UserConverter
 log = logging.getLogger(__name__)
 
 
+BLACKLIST_TITLE = "User Blacklisted"
+
+
 def blacklistclear_confirm(ctx: Context, args: str) -> str | None:
     target = args.strip('"').lower()
     if target not in ["users", "roles"]:
@@ -68,7 +71,12 @@ class Core(commands.Cog):
         description="Reply to the ticket.",
         usage="reply <message>",
         aliases=["r"],
-        extras={"modal": "reply_modal", "options": {"message": {"hidden": True}}},
+        extras={
+            "modal": "reply_modal",
+            "options": {
+                "message": {"description": "The message to send. Leave empty to open a form."}
+            },
+        },
     )
     async def reply(self, ctx: Context, *, message: str = "") -> None:
         if not message and not ctx.message.attachments:
@@ -86,7 +94,12 @@ class Core(commands.Cog):
         description="Reply to the ticket anonymously.",
         usage="areply <message>",
         aliases=["ar"],
-        extras={"modal": "reply_modal", "options": {"message": {"hidden": True}}},
+        extras={
+            "modal": "reply_modal",
+            "options": {
+                "message": {"description": "The message to send. Leave empty to open a form."}
+            },
+        },
     )
     async def areply(self, ctx: Context, *, message: str = "") -> None:
         if not message and not ctx.message.attachments:
@@ -97,10 +110,20 @@ class Core(commands.Cog):
         await self.bot.cogs["ModMailEvents"].send_mail_mod(reply, ctx.prefix, anon=True, ctx=ctx)
 
     async def reply_modal(self, ctx: Context, values: dict[str, str]) -> dict[str, Any] | None:
+        if values.get("message"):
+            return None
+
         return components.modal(
             f"command:{ctx.command.name}",
             "Reply Anonymously" if ctx.command.name == "areply" else "Reply",
-            components.text_input("message", "Message", components.PARAGRAPH, max_length=4000),
+            components.text_input(
+                "message", "Message", components.PARAGRAPH, required=False, max_length=4000
+            ),
+            components.label(
+                "Attachments",
+                components.file_upload("attachments", min_values=0, max_values=10, required=False),
+                "Optional. Up to 10 files, each at most 20 MB.",
+            ),
         )
 
     @checks.is_modmail_channel()
@@ -283,14 +306,18 @@ class Core(commands.Cog):
             if message.author.bot and (
                 message.author.id != self.bot.id
                 or len(message.embeds) <= 0
-                or message.embeds[0].title not in ["Message Received", "Message Sent"]
+                or message.embeds[0].title
+                not in ["Message Received", "Message Sent", BLACKLIST_TITLE]
             ):
                 continue
 
             if not message.author.bot and message.content == "":
                 continue
 
-            if message.author.bot:
+            if message.author.bot and message.embeds[0].title == BLACKLIST_TITLE:
+                author = f"{message.embeds[0].author.name} (Action)"
+                description = "Blacklisted the user."
+            elif message.author.bot:
                 if not message.embeds[0].author.name:
                     author = f"{' '.join(message.embeds[0].footer.text.split()[:-2])} (User)"
                 elif message.embeds[0].author.name.endswith(" (Anonymous)"):
@@ -331,8 +358,7 @@ class Core(commands.Cog):
             history = await self.generate_history(ctx.channel)
             history += (
                 f"[{discord.utils.utcnow().strftime('%Y-%m-%d %H:%M:%S')}] {ctx.author.name} "
-                f"({'Comment' if silent else 'Staff'}): "
-                f"Closed the ticket{' silently' if silent else ''}: "
+                f"(Action): Closed the ticket{' silently' if silent else ''}: "
                 f"{reason if reason else 'No reason was provided.'}\n"
             )
 
@@ -569,6 +595,18 @@ class Core(commands.Cog):
         return users, roles
 
     @staticmethod
+    def _blacklist_embed(ctx: Context, users: list[int], description: str) -> Embed:
+        if (
+            not tools.is_modmail_channel(ctx.channel)
+            or tools.get_modmail_user(ctx.channel).id not in users
+        ):
+            return Embed(description)
+
+        embed = Embed(BLACKLIST_TITLE, description, timestamp=True)
+        embed.set_author(str(ctx.author.name), ctx.author.display_avatar.url)
+        return embed
+
+    @staticmethod
     def _blacklist_label(users: list[int], roles: list[int]) -> str:
         parts = []
         if users:
@@ -629,7 +667,11 @@ class Core(commands.Cog):
             )
 
         await ctx.send(
-            Embed(f"The {self._blacklist_label(user_ids, role_ids)} blacklisted successfully.")
+            self._blacklist_embed(
+                ctx,
+                user_ids,
+                f"The {self._blacklist_label(user_ids, role_ids)} blacklisted successfully.",
+            )
         )
 
     @checks.in_database()

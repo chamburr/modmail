@@ -107,4 +107,9 @@ export default {
   font-weight: bold;
   color: #6c757d;
 }
+
+.log-action {
+  font-weight: bold;
+  color: #6f42c1;
+}
 </style>
