@@ -99,7 +99,7 @@ async def test_autocomplete_options(h: Any) -> None:
 
 
 async def test_modal_commands_have_no_optional_inputs(h: Any) -> None:
-    for name in ("greetingmessage", "closingmessage", "aiprompt", "reply", "areply"):
+    for name in ("greetingmessage", "closingmessage", "aiprompt"):
         assert slash_options(h, name) == {}
     assert slash_options(h, "snippet", "add") == {}
     assert list(slash_options(h, "snippet", "edit")) == ["name"]
@@ -387,7 +387,13 @@ async def test_reply_modal(h: Any) -> None:
     modal = h.callbacks(data)[0].body
     assert modal["type"] == 9
     assert modal["data"]["custom_id"] == "command:reply"
-    assert modal["data"]["components"][0]["components"][0]["required"] is True
+    assert modal["data"]["components"][0]["components"][0]["required"] is False
+    upload = modal["data"]["components"][1]
+    assert upload["type"] == 18
+    assert upload["component"]["type"] == 19
+    assert upload["component"]["custom_id"] == "attachments"
+    assert upload["component"]["required"] is False
+    assert upload["component"]["max_values"] == 10
 
     h.http.calls.clear()
     await h.modal_submit(
@@ -399,6 +405,36 @@ async def test_reply_modal(h: Any) -> None:
     assert dm["author"]["name"] == "moderator"
 
 
+async def test_reply_message_option(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+
+    for name in ["reply", "areply"]:
+        option = slash_options(h, name)["message"]
+        assert option["type"] == 3
+        assert option["required"] is False
+
+    data = await h.interaction("reply", {"message": "quick answer"}, user=MOD_ID, channel=TICKET_CH)
+
+    dm = h.http.sent(DM_CH)[0].embed
+    assert dm["description"] == "quick answer"
+    assert dm["author"]["name"] == "moderator"
+    responses = h.callbacks(data)
+    assert len(responses) == 1
+    assert responses[0].body["type"] == 4
+    assert responses[0].embed["title"] == "Message Sent"
+
+
+async def test_areply_message_option(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    await h.interaction("areply", {"message": "quick answer"}, user=MOD_ID, channel=TICKET_CH)
+
+    dm = h.http.sent(DM_CH)[0].embed
+    assert dm["description"] == "quick answer"
+    assert "author" not in dm
+
+
 async def test_areply_modal(h: Any) -> None:
     h.setup_guild()
     h.add_ticket()
@@ -407,6 +443,80 @@ async def test_areply_modal(h: Any) -> None:
 
     await h.modal_submit("command:areply", {"message": "hi"}, user=MOD_ID, channel=TICKET_CH)
     assert "author" not in h.http.sent(DM_CH)[0].embed
+
+
+async def test_reply_modal_with_attachments(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    await h.modal_submit(
+        "command:reply",
+        {"message": "see attached"},
+        user=MOD_ID,
+        channel=TICKET_CH,
+        attachments={"fix.png": 4, "log.txt": 4},
+    )
+
+    dm = h.http.sent(DM_CH)[0]
+    assert dm.embed["description"] == "see attached"
+    assert dm.files == ["fix.png", "log.txt"]
+    echo = h.http.sent(TICKET_CH)[0]
+    assert echo.embed["title"] == "Message Sent"
+    assert echo.files == ["fix.png", "log.txt"]
+    assert field(echo.embed, "Attachment 1").endswith("/fix.png")
+    assert field(echo.embed, "Attachment 2").endswith("/log.txt")
+
+
+async def test_reply_modal_with_only_attachments(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    await h.modal_submit(
+        "command:reply", {"message": ""}, user=MOD_ID, channel=TICKET_CH, attachments={"a.png": 4}
+    )
+
+    dm = h.http.sent(DM_CH)[0]
+    assert dm.files == ["a.png"]
+    assert dm.embed["author"]["name"] == "moderator"
+
+
+async def test_areply_modal_with_attachments(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    await h.modal_submit(
+        "command:areply", {"message": ""}, user=MOD_ID, channel=TICKET_CH, attachments={"a.png": 4}
+    )
+
+    dm = h.http.sent(DM_CH)[0]
+    assert dm.files == ["a.png"]
+    assert "author" not in dm.embed
+
+
+async def test_reply_modal_rejects_oversized_attachments(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    data = await h.modal_submit(
+        "command:reply",
+        {"message": "big one"},
+        user=MOD_ID,
+        channel=TICKET_CH,
+        attachments={"video.mp4": 20 * 1024 * 1024 + 1},
+    )
+
+    assert not h.http.sent(DM_CH)
+    assert not h.http.sent(TICKET_CH)
+    response = h.callbacks(data)[0]
+    assert "at most 20 MB" in response.embed["description"]
+    assert response.payload["flags"] == 64
+
+
+async def test_reply_modal_without_message_or_attachments(h: Any) -> None:
+    h.setup_guild()
+    h.add_ticket()
+    await h.modal_submit(
+        "command:reply", {"message": ""}, user=MOD_ID, channel=TICKET_CH, attachments={}
+    )
+
+    assert h.find_embed(title="Invalid Arguments")
+    assert not h.http.sent(DM_CH)
 
 
 async def test_reply_with_only_an_attachment(h: Any) -> None:

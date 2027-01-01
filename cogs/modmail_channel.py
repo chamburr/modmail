@@ -73,7 +73,7 @@ class ModMailEvents(commands.Cog):
             return
 
         if tools.attachments_too_large(message):
-            await message.channel.send(ErrorEmbed(tools.ATTACHMENT_ERROR))
+            await send(ErrorEmbed(tools.ATTACHMENT_ERROR))
             return
 
         try:
@@ -130,7 +130,7 @@ class ModMailEvents(commands.Cog):
             if not tools.is_too_large(e):
                 raise
 
-            await message.channel.send(ErrorEmbed(tools.UPLOAD_ERROR))
+            await send(ErrorEmbed(tools.UPLOAD_ERROR))
             return
 
         embed.title = "Message Sent"
